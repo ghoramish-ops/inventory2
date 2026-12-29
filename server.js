@@ -19,7 +19,8 @@ const HOST = (process.env.HOST || '').trim() || '127.0.0.1';
 const allowPublic = String(process.env.ALLOW_PUBLIC || '').toLowerCase() === 'true';
 
 function isLoopbackHost(host) {
-  const normalized = String(host).toLowerCase().replace(/^\\[|\\]$/g, '');
+  const rawHost = String(host).toLowerCase();
+  const normalized = rawHost.startsWith('[') && rawHost.endsWith(']') ? rawHost.slice(1, -1) : rawHost;
   if (normalized === 'localhost') return true;
   const version = net.isIP(normalized);
   if (version === 6) return normalized === '::1';
