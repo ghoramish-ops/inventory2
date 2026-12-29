@@ -15,7 +15,7 @@ const { seedDatabase } = require('./db/seed');
 
 const app = express();
 const PORT = Number(process.env.PORT) || 3000;
-const HOST = (process.env.HOST || '127.0.0.1').trim();
+const HOST = (process.env.HOST || '').trim() || '127.0.0.1';
 const allowPublic = String(process.env.ALLOW_PUBLIC || '').toLowerCase() === 'true';
 
 function isLoopbackHost(host) {
