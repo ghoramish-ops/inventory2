@@ -4,7 +4,7 @@ A direct-to-dashboard inventory, point-of-sale, purchasing, and reporting web ap
 
 ## Features
 - 21 dashboard pages across inventory, sales, purchasing, reports, and workspace.
-- SQLite persistence using Node.js `node:sqlite`, WAL mode, foreign keys, and prepared statements.
+- SQLite persistence using Node.js `node:sqlite`, WAL mode, foreign keys, prepared statements, and itemized purchase receiving.
 - CSRF protection, request-size limits, rate limiting, strict Content Security Policy, security headers, parameterized SQL, output escaping, and CSV formula neutralization.
 - Five accent palettes and light/dark themes.
 - Responsive desktop, tablet, and mobile navigation.
@@ -41,7 +41,7 @@ npm test
 npm run test:e2e
 ```
 
-The integration suite starts the real server against a temporary SQLite database and checks the dashboard, core API endpoints, CSRF enforcement, settings persistence, exports, startup binding policy, health endpoints, and empty-data metrics. The Playwright suite launches an isolated server and Chromium to check direct navigation, core interactions, and responsive layouts. GitHub Actions runs both suites on Node.js 22 and 24.
+The integration suite starts the real server against a temporary SQLite database and checks the dashboard, core API endpoints, CSRF enforcement, settings persistence, exports, startup binding policy, health endpoints, date validation, purchase and return integrity, and empty-data metrics. The Playwright suite launches an isolated server and Chromium to check direct navigation, core interactions, and responsive layouts. GitHub Actions runs both suites on Node.js 22 and 24.
 
 ## Security note
 
