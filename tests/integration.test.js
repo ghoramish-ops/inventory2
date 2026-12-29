@@ -428,11 +428,12 @@ test('dashboard margin is calculated from current-month sales, not seeded P&L da
   assert.equal(sale.status, 201);
 
   const month = new Date().toISOString().slice(0, 7);
-  const sales = (await (await fetch(`${baseUrl}/api/sales?period=all`)).json()).rows
-    .filter((row) => row.created_at.slice(0, 7) === month);
+  const salesSummary = await (await fetch(`${baseUrl}/api/sales?period=all`)).json();
+  const sales = salesSummary.rows.filter((row) => row.created_at.slice(0, 7) === month);
   const revenue = sales.reduce((sum, row) => sum + row.subtotal * (1 - row.discount_pct / 100), 0);
   const grossProfit = sales.reduce((sum, row) => sum + row.subtotal * (1 - row.discount_pct / 100) - row.cost_total, 0);
   const expected = revenue > 0 ? Number(((grossProfit / revenue) * 100).toFixed(1)) : 0;
+  assert.equal(salesSummary.kpis.revenue, Number(salesSummary.rows.reduce((sum, row) => sum + row.subtotal * (1 - row.discount_pct / 100), 0).toFixed(2)));
   const dashboard = await (await fetch(`${baseUrl}/api/dashboard`)).json();
   assert.equal(dashboard.marginPct, expected);
 });
