@@ -30,3 +30,7 @@ jobs:
         run: npm run check
       - name: API integration tests
         run: npm test
+      - name: Install Chromium for browser tests
+        run: npx playwright install --with-deps chromium
+      - name: Playwright end-to-end tests
+        run: npm run test:e2e
