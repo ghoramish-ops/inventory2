@@ -743,6 +743,12 @@ app.post('/api/movements/transfer', (req, res) => {
   if (!productId || !fromWhId || !toWhId || qty < 1 || fromWhId === toWhId) {
     return res.status(400).json({ error: 'Select product, distinct warehouses, and quantity ≥ 1.' });
   }
+  if (!db.prepare('SELECT id FROM products WHERE id=? AND archived=0').get(productId)) {
+    return res.status(400).json({ error: 'Select an active product.' });
+  }
+  if (!db.prepare('SELECT id FROM warehouses WHERE id=?').get(fromWhId) || !db.prepare('SELECT id FROM warehouses WHERE id=?').get(toWhId)) {
+    return res.status(400).json({ error: 'Select valid source and destination warehouses.' });
+  }
   const src = db.prepare('SELECT qty FROM stock_levels WHERE product_id=? AND warehouse_id=?').get(productId, fromWhId);
   if (!src || src.qty < qty) {
     return res.status(400).json({ error: `Insufficient stock at source warehouse (${src ? src.qty : 0} available).` });
