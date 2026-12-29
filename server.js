@@ -854,11 +854,15 @@ app.post('/api/sales', (req, res) => {
   const paymentMethod = ['Card', 'Cash', 'Account'].includes(req.body.payment_method) ? req.body.payment_method : 'Card';
   const items = Array.isArray(req.body.items) ? req.body.items : [];
   if (!items.length) return res.status(400).json({ error: 'Ticket is empty.' });
+  if (!db.prepare('SELECT id FROM warehouses WHERE id=?').get(whId)) {
+    return res.status(400).json({ error: 'Invalid warehouse.' });
+  }
 
   const settings = db.prepare('SELECT tax_rate FROM workspace_settings WHERE id=1').get();
-  const taxRate = settings ? settings.tax_rate / 100 : 0.082;
+  const taxRate = settings ? settings.tax_rate / 100 : 0;
   const cust = customerId ? db.prepare('SELECT id, name FROM customers WHERE id=?').get(customerId) : null;
-  const saleNum = `SL-${Math.floor(4200 + Math.random() * 5000)}`;
+  if (customerId && !cust) return res.status(400).json({ error: 'Customer not found.' });
+  const saleNum = `SL-${crypto.randomUUID().replace(/-/g, '').slice(0, 12).toUpperCase()}`;
 
   try {
     const result = runInTransaction(db, () => {
@@ -866,11 +870,15 @@ app.post('/api/sales', (req, res) => {
       let costTotal = 0;
       let itemsCount = 0;
       const lineItems = [];
-      for (const it of items) {
-        const pid = toPosInt(it.product_id);
-        const qty = toPosInt(it.qty);
+      const requested = new Map();
+      for (const item of items) {
+        const pid = toPosInt(item.product_id);
+        const qty = toPosInt(item.qty);
         if (!pid || qty < 1) throw new Error('BAD_ITEM');
-        const p = db.prepare('SELECT id, name, cost_price, retail_price FROM products WHERE id=?').get(pid);
+        requested.set(pid, (requested.get(pid) || 0) + qty);
+      }
+      for (const [pid, qty] of requested) {
+        const p = db.prepare('SELECT id, name, cost_price, retail_price FROM products WHERE id=? AND archived=0').get(pid);
         if (!p) throw new Error('PROD_NOT_FOUND');
         const st = db.prepare('SELECT qty FROM stock_levels WHERE product_id=? AND warehouse_id=?').get(pid, whId);
         if (!st || st.qty < qty) throw new Error(`INSUFFICIENT:${p.name}`);
@@ -1027,10 +1035,15 @@ app.post('/api/returns', (req, res) => {
   const customerName = sanitizeStr(req.body.customer_name, 100);
   const productId = toPosInt(req.body.product_id);
   const warehouseId = toPosInt(req.body.warehouse_id, 1);
-  const qty = toPosInt(req.body.qty, 1);
+  const qty = toPosInt(req.body.qty, 0);
   const reason = sanitizeStr(req.body.reason, 180);
-  const p = db.prepare('SELECT name, retail_price FROM products WHERE id=?').get(productId);
-  if (!customerName || !p || !reason) return res.status(400).json({ error: 'Customer, product, and reason are required.' });
+  const p = db.prepare('SELECT name, retail_price FROM products WHERE id=? AND archived=0').get(productId);
+  if (!customerName || !p || !reason || qty < 1) {
+    return res.status(400).json({ error: 'Customer, active product, reason, and a quantity of at least one are required.' });
+  }
+  if (!db.prepare('SELECT id FROM warehouses WHERE id=?').get(warehouseId)) {
+    return res.status(400).json({ error: 'Invalid warehouse.' });
+  }
   const rtNum = `RT-${Math.floor(310 + Math.random() * 600)}`;
   const info = db.prepare("INSERT INTO returns (return_number, customer_name, product_id, product_name, warehouse_id, qty, reason, retail_value, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Requested')").run(rtNum, customerName, productId, p.name, warehouseId, qty, reason, Number((p.retail_price * qty).toFixed(2)));
   res.status(201).json({ ok: true, id: Number(info.lastInsertRowid), return_number: rtNum });
@@ -1042,14 +1055,27 @@ app.patch('/api/returns/:id', (req, res) => {
   if (!['Requested', 'Received', 'Restocked', 'Written off'].includes(status)) return res.status(400).json({ error: 'Invalid status.' });
   const ret = db.prepare('SELECT * FROM returns WHERE id=?').get(id);
   if (!ret) return res.status(404).json({ error: 'Return not found.' });
+  if (status === ret.status) return res.json({ ok: true, unchanged: true });
+  const allowedNext = {
+    Requested: ['Received', 'Restocked', 'Written off'],
+    Received: ['Restocked', 'Written off'],
+    Restocked: [],
+    'Written off': [],
+  };
+  if (!allowedNext[ret.status].includes(status)) {
+    return res.status(409).json({ error: 'A processed return cannot be moved backwards or processed again.' });
+  }
   runInTransaction(db, () => {
     db.prepare('UPDATE returns SET status=? WHERE id=?').run(status, id);
-    if (status === 'Restocked' && ret.status !== 'Restocked') {
-      db.prepare("UPDATE stock_levels SET qty = qty + ?, updated_at=datetime('now') WHERE product_id=? AND warehouse_id=?").run(ret.qty, ret.product_id, ret.warehouse_id);
+    if (status === 'Restocked') {
+      db.prepare(`
+        INSERT INTO stock_levels (product_id, warehouse_id, qty, bin_code)
+        VALUES (?, ?, ?, 'A-01')
+        ON CONFLICT(product_id, warehouse_id)
+        DO UPDATE SET qty=stock_levels.qty + excluded.qty, updated_at=datetime('now')
+      `).run(ret.product_id, ret.warehouse_id, ret.qty);
       db.prepare("INSERT INTO stock_movements (movement_type, product_id, warehouse_id, qty_delta, reference, actor, note) VALUES ('return', ?, ?, ?, ?, 'Noor Castellanos', 'Return restocked')").run(ret.product_id, ret.warehouse_id, ret.qty, ret.return_number);
       recalcAlertsForProduct(ret.product_id);
-    } else if (status === 'Written off' && ret.status !== 'Written off') {
-      db.prepare("INSERT INTO stock_movements (movement_type, product_id, warehouse_id, qty_delta, reference, actor, note) VALUES ('writeoff', ?, ?, ?, ?, 'Noor Castellanos', 'Return written off')").run(ret.product_id, ret.warehouse_id, -ret.qty, ret.return_number);
     }
   });
   res.json({ ok: true });
