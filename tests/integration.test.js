@@ -288,6 +288,7 @@ test('empty database returns real zero metrics and empty collections', async () 
     DELETE FROM stock_levels;
     DELETE FROM product_variants;
     DELETE FROM returns;
+    DELETE FROM purchase_order_items;
     DELETE FROM purchase_orders;
     DELETE FROM invoices;
     DELETE FROM quotes;
