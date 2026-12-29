@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light" data-palette="ember">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Stovra — Harbourline Outdoor Co. · Horalo Clone</title>
+  <meta name="description" content="Inventory, point-of-sale, purchasing, and reporting dashboard. Direct access, no login required." />
+  <link rel="stylesheet" href="/css/tokens.css" />
+  <link rel="stylesheet" href="/css/layout.css" />
+  <link rel="stylesheet" href="/css/components.css" />
+  <link rel="stylesheet" href="/css/animations.css" />
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- Sidebar Backdrop (Mobile) -->
+    <div id="sidebar-backdrop" class="sidebar-backdrop" aria-hidden="true"></div>
+
+    <!-- Collapsible Sidebar -->
+    <aside id="sidebar" class="sidebar" aria-label="Main navigation">
+      <div class="sidebar-brand">
+        <a href="/dashboard" data-route="/dashboard" class="brand-link">
+          <span class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 17L12 5l8 12"/><path d="M8.5 17l3.5-5.5L15.5 17"/><line x1="2" y1="17" x2="22" y2="17"/></svg>
+          </span>
+          <span class="brand-text">
+            <strong>Stovra</strong>
+            <span class="pro-badge">PRO</span>
+          </span>
+        </a>
+        <button id="sidebar-collapse-btn" class="icon-btn sidebar-toggle-btn" type="button" title="Collapse sidebar" aria-label="Collapse sidebar"></button>
+      </div>
+
+      <div class="workspace-label">Harbourline Outdoor Co.</div>
+
+      <nav id="sidebar-nav" class="sidebar-nav" aria-label="Workspace sections"></nav>
+
+      <div class="sidebar-footer">
+        <button id="sidebar-profile-btn" class="profile-card" type="button" data-route="/settings" aria-label="Open workspace settings">
+          <span class="avatar avatar-sm" id="sidebar-avatar">NC</span>
+          <span class="profile-meta">
+            <span class="profile-name" id="sidebar-profile-name">Noor Castellanos</span>
+            <span class="profile-role" id="sidebar-profile-role">Operations lead</span>
+          </span>
+        </button>
+        <div class="offline-note">
+          <span class="status-dot" aria-hidden="true"></span>
+          <span>SQLite local · no login required</span>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Column -->
+    <div class="main-col">
+      <!-- Sticky Header -->
+      <header class="topbar" role="banner">
+        <div class="topbar-left">
+          <button id="mobile-menu-btn" class="icon-btn mobile-only" type="button" aria-label="Open navigation menu"></button>
+          <button id="cmd-search-btn" class="search-trigger" type="button" aria-label="Search products, SKUs, customers">
+            <span class="search-icon" id="search-trigger-icon" aria-hidden="true"></span>
+            <span class="search-placeholder">Search products, SKUs, customers…</span>
+            <kbd class="kbd-hint">Ctrl K</kbd>
+          </button>
+        </div>
+
+        <div class="topbar-right">
+          <select id="global-wh-filter" class="header-select" aria-label="Filter by warehouse">
+            <option value="all">All warehouses (3)</option>
+            <option value="TAC">Tacoma DC</option>
+            <option value="BOI">Boise Depot</option>
+            <option value="FLG">Flagstaff Store</option>
+          </select>
+
+          <select id="palette-select" class="header-select" aria-label="Color palette">
+            <option value="ember">Ember</option>
+            <option value="indigo">Indigo</option>
+            <option value="pine">Pine</option>
+            <option value="glacier">Glacier</option>
+            <option value="graphite">Graphite</option>
+          </select>
+
+          <div class="dropdown-wrap">
+            <button id="quick-add-btn" class="btn btn-primary btn-sm" type="button" aria-haspopup="menu" aria-expanded="false">
+              + Quick add
+            </button>
+            <div id="quick-add-menu" class="dropdown-menu" role="menu" hidden>
+              <button type="button" role="menuitem" data-quick="sale">New sale (POS)</button>
+              <button type="button" role="menuitem" data-quick="product">Product</button>
+              <button type="button" role="menuitem" data-quick="po">Purchase order</button>
+              <button type="button" role="menuitem" data-quick="quote">Quote</button>
+              <button type="button" role="menuitem" data-quick="transfer">Stock transfer</button>
+              <button type="button" role="menuitem" data-quick="customer">Customer</button>
+              <button type="button" role="menuitem" data-quick="supplier">Supplier</button>
+            </div>
+          </div>
+
+          <button id="bookmark-btn" class="icon-btn" type="button" title="Bookmark this page" aria-label="Bookmark this page"></button>
+
+          <div class="dropdown-wrap">
+            <button id="notif-btn" class="icon-btn notif-btn" type="button" title="Notifications" aria-label="Notifications" aria-haspopup="true" aria-expanded="false">
+              <span class="notif-dot" id="notif-dot" hidden></span>
+            </button>
+            <div id="notif-panel" class="dropdown-menu notif-panel" hidden></div>
+          </div>
+
+          <button id="theme-toggle-btn" class="icon-btn" type="button" title="Toggle light or dark theme" aria-label="Toggle light or dark theme"></button>
+          <button id="header-settings-btn" class="icon-btn desktop-only" type="button" data-route="/settings" title="Settings" aria-label="Settings"></button>
+
+          <button class="user-pill desktop-only" type="button" data-route="/settings" aria-label="Workspace profile">
+            <span class="avatar avatar-xs" id="header-avatar">NC</span>
+            <span id="header-profile-name">Noor</span>
+          </button>
+        </div>
+      </header>
+
+      <!-- Route Content -->
+      <main id="main-content" class="main-content" tabindex="-1">
+        <div class="page-loading" aria-live="polite">Loading workspace…</div>
+      </main>
+    </div>
+  </div>
+
+  <!-- Modal Container -->
+  <div id="modal-root" class="modal-backdrop" hidden aria-modal="true" role="dialog"></div>
+
+  <!-- Command Palette (Ctrl+K) -->
+  <div id="cmd-root" class="modal-backdrop" hidden aria-modal="true" role="dialog" aria-label="Command search">
+    <div class="cmd-dialog">
+      <div class="cmd-input-row">
+        <input id="cmd-input" type="search" class="cmd-input" placeholder="Search products, SKUs, customers, POs, or jump to a page…" autocomplete="off" />
+        <button id="cmd-close" class="btn btn-ghost btn-sm" type="button">Esc</button>
+      </div>
+      <div id="cmd-results" class="cmd-results"></div>
+    </div>
+  </div>
+
+  <!-- Toast Stack -->
+  <div id="toast-root" class="toast-stack" aria-live="polite" aria-atomic="true"></div>
+
+  <script src="/js/icons.js"></script>
+  <script src="/js/ui.js"></script>
+  <script src="/js/api.js"></script>
+  <script src="/js/charts.js"></script>
+  <script src="/js/pages-overview.js"></script>
+  <script src="/js/pages-inventory.js"></script>
+  <script src="/js/pages-sales.js"></script>
+  <script src="/js/pages-purchasing.js"></script>
+  <script src="/js/pages-reports.js"></script>
+  <script src="/js/pages-workspace.js"></script>
+  <script src="/js/app.js"></script>
+</body>
+</html>
