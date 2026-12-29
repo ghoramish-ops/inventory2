@@ -1440,6 +1440,9 @@ app.use((err, req, res, _next) => {
   if (err && err.type === 'entity.too.large') {
     return res.status(413).json({ error: 'Request payload is too large.' });
   }
+  if (err && err.type === 'entity.parse.failed') {
+    return res.status(400).json({ error: 'Invalid JSON request body.' });
+  }
   console.error('[server error]', err && err.message ? err.message : err);
   res.status(500).json({ error: 'An unexpected server error occurred.' });
 });
