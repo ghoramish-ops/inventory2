@@ -278,6 +278,27 @@ test('purchase receiving updates only itemized products and is idempotent', asyn
   }
 });
 
+
+test('reorder action creates an itemized purchase order for the alerted product', async () => {
+  const alerts = await (await fetch(`${baseUrl}/api/alerts?status=open`)).json();
+  const alert = alerts.rows[0];
+  assert.ok(alert, 'seed data should include an open stock alert');
+  const before = (await (await fetch(`${baseUrl}/api/levels`)).json()).rows.find((row) => row.id === alert.product_id).tac;
+
+  const created = await api(`/api/alerts/${alert.id}/reorder`, { method: 'POST', body: {} });
+  assert.equal(created.status, 201);
+  const result = await created.json();
+  const orders = await (await fetch(`${baseUrl}/api/purchases?tab=open`)).json();
+  const order = orders.rows.find((row) => row.po_number === result.po_number);
+  assert.ok(order);
+  assert.equal(order.item_count, 1);
+
+  const received = await api(`/api/purchases/${order.id}`, { method: 'PATCH', body: { status: 'Received' } });
+  assert.equal(received.status, 200);
+  const after = (await (await fetch(`${baseUrl}/api/levels`)).json()).rows.find((row) => row.id === alert.product_id).tac;
+  assert.equal(after, before + result.qty);
+});
+
 test('empty database returns real zero metrics and empty collections', async () => {
   const emptyDb = new DatabaseSync(dbPath);
   emptyDb.exec(`
