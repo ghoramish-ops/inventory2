@@ -444,6 +444,7 @@ app.post('/api/alerts/:id/reorder', (req, res) => {
     FROM stock_alerts a JOIN products p ON p.id = a.product_id WHERE a.id = ?
   `).get(id);
   if (!alert) return res.status(404).json({ error: 'Alert not found.' });
+  if (!alert.supplier_id) return res.status(409).json({ error: 'Assign a supplier to this product before reordering.' });
   const qty = Math.max(alert.reorder_point * 2, 12);
   const tac = db.prepare("SELECT id FROM warehouses WHERE code='TAC'").get();
   const poNum = createReference('PO');
@@ -463,7 +464,7 @@ app.post('/api/alerts/:id/reorder', (req, res) => {
 app.post('/api/alerts/reorder-all', (req, res) => {
   const openAlerts = db.prepare(`
     SELECT a.id, a.product_id, p.name, p.supplier_id, p.cost_price, p.reorder_point
-    FROM stock_alerts a JOIN products p ON p.id = a.product_id WHERE a.status = 'open'
+    FROM stock_alerts a JOIN products p ON p.id = a.product_id WHERE a.status = 'open' AND p.supplier_id IS NOT NULL
   `).all();
   if (!openAlerts.length) return res.json({ ok: true, created: 0 });
   const tac = db.prepare("SELECT id FROM warehouses WHERE code='TAC'").get();
