@@ -70,6 +70,7 @@ before(async () => {
   const csrfSetCookie = tokenResponse.headers.get('set-cookie') || '';
   cookie = csrfSetCookie.split(';')[0];
   csrfToken = tokenData.csrfToken;
+  assert.match(csrfSetCookie, /HttpOnly/i);
   assert.equal(typeof csrfToken, 'string');
   assert.ok(csrfToken.length >= 32);
 });
