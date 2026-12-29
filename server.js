@@ -1,15 +1,35 @@
 'use strict';
 
+const [nodeMajor, nodeMinor] = process.versions.node.split('.').map(Number);
+if (nodeMajor < 22 || (nodeMajor === 22 && nodeMinor < 13)) {
+  throw new Error('Node.js 22.13.0 or newer is required; running ' + process.versions.node + '.');
+}
+
 require('dotenv').config();
 const crypto = require('node:crypto');
 const path = require('node:path');
+const net = require('node:net');
 const express = require('express');
 const { getDb, runInTransaction } = require('./db/database');
 const { seedDatabase } = require('./db/seed');
 
 const app = express();
 const PORT = Number(process.env.PORT) || 3000;
-const HOST = process.env.HOST || '127.0.0.1';
+const HOST = (process.env.HOST || '127.0.0.1').trim();
+const allowPublic = String(process.env.ALLOW_PUBLIC || '').toLowerCase() === 'true';
+
+function isLoopbackHost(host) {
+  const normalized = String(host).toLowerCase().replace(/^\\[|\\]$/g, '');
+  if (normalized === 'localhost') return true;
+  const version = net.isIP(normalized);
+  if (version === 6) return normalized === '::1';
+  if (version === 4) return Number(normalized.split('.')[0]) === 127;
+  return false;
+}
+
+if (!isLoopbackHost(HOST) && !allowPublic) {
+  throw new Error('Refusing to bind to non-loopback host "' + HOST + '" without ALLOW_PUBLIC=true. This app has no authentication.');
+}
 const BODY_LIMIT = process.env.BODY_LIMIT || '1mb';
 const RATE_LIMIT_WINDOW_MS = Number(process.env.RATE_LIMIT_WINDOW_MS) || 60000;
 const RATE_LIMIT_MAX = Number(process.env.RATE_LIMIT_MAX) || 300;
@@ -20,6 +40,10 @@ seedDatabase(db, { force: false });
 app.disable('x-powered-by');
 app.use(express.json({ limit: BODY_LIMIT }));
 app.use(express.urlencoded({ extended: false, limit: BODY_LIMIT }));
+app.use((req, res, next) => {
+  if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) req.body = {};
+  next();
+});
 
 // Security headers (strict CSP, no unsafe-inline scripts)
 app.use((req, res, next) => {
@@ -43,7 +67,9 @@ function parseCookies(header) {
     const idx = part.indexOf('=');
     if (idx === -1) continue;
     const k = part.slice(0, idx).trim();
-    const v = decodeURIComponent(part.slice(idx + 1).trim());
+    const rawValue = part.slice(idx + 1).trim();
+    let v;
+    try { v = decodeURIComponent(rawValue); } catch (_) { v = rawValue; }
     out[k] = v;
   }
   return out;
@@ -151,11 +177,14 @@ function getWarehouseFilterId(whParam) {
 // Public static files
 app.use(express.static(path.join(__dirname, 'public'), { extensions: ['html'] }));
 
-// API routes
-app.get('/api/health', (req, res) => {
+// Health endpoints are intentionally public and read-only.
+function healthHandler(req, res) {
   res.json({ ok: true, service: 'horalo-clone', authRequired: false, ts: new Date().toISOString() });
-});
+}
+app.get('/health', healthHandler);
+app.get('/api/health', healthHandler);
 
+// API routes
 app.get('/api/csrf-token', (req, res) => {
   res.json({ csrfToken: req.csrfToken });
 });
@@ -215,7 +244,7 @@ app.get('/api/dashboard', (req, res) => {
 
   const salesTodayRow = db.prepare(`
     SELECT COALESCE(SUM(total),0) AS total, COUNT(*) AS cnt FROM sales
-    WHERE substr(created_at,1,10) = (SELECT MAX(substr(created_at,1,10)) FROM sales)
+    WHERE substr(created_at,1,10) = date('now')
     ${whId ? 'AND warehouse_id = ?' : ''}
   `).get(...(whId ? [whId] : []));
 
@@ -267,9 +296,9 @@ app.get('/api/dashboard', (req, res) => {
 
   const marginRow = db.prepare(`
     SELECT COALESCE(SUM(revenue - cogs),0) AS gp, COALESCE(SUM(revenue),0) AS rev
-    FROM pnl_monthly WHERE month_key = '2026-12'
+    FROM pnl_monthly WHERE month_key = strftime('%Y-%m', 'now')
   `).get();
-  const marginPct = marginRow && marginRow.rev > 0 ? Number(((marginRow.gp / marginRow.rev) * 100).toFixed(1)) : 49.9;
+  const marginPct = marginRow && marginRow.rev > 0 ? Number(((marginRow.gp / marginRow.rev) * 100).toFixed(1)) : 0;
 
   const openAlertsCount = db.prepare("SELECT COUNT(*) AS cnt FROM stock_alerts WHERE status = 'open'").get().cnt;
 
@@ -300,7 +329,6 @@ app.get('/api/dashboard', (req, res) => {
     nextToRestock,
     latestMovements,
     byCategory,
-    sparkline: [1645, 1652, 1648, 1660, 1655, 1670, 1664, 1674, 1672, scopedStock.units],
   });
 });
 
