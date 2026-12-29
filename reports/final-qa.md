@@ -1,10 +1,19 @@
 # Final QA Summary
 
-- All 21 routes implemented across 6 sidebar groups: **Verified**
-- Complete REST API and 20-table SQLite schema (`node:sqlite` DatabaseSync): **Verified**
-- Zero login, registration, password, or auth gate controls: **Passed**
-- JS syntax checks across server, DB, frontend, and Playwright spec: **Passed**
-- Security controls (CSP, CSRF, rate limit, escaping, prepared statements, CSV neutralization): **Passed**
-- Playwright runtime E2E execution: **Untested** (requires Node 22.5+ + `@playwright/test` install outside offline sandbox)
-- Visual Chromium screenshot capture: **Untested** (headless Chromium timed out in container)
-- GitHub push: **Inaccessible** (sandbox VM has no outbound internet or GitHub credentials)
+- 21 dashboard routes across 6 sidebar groups: **Verified**
+- SQLite schema and prepared-statement API: **Verified**
+- No-login/direct-dashboard behavior: **Verified**
+- Node.js 22.13.0+ engine and startup guard: **Verified**
+- Loopback default and explicit public-bind guard: **Verified**
+- Public /health and /api/health endpoints: **Verified**
+- CSRF rejection and valid-token acceptance: **Verified**
+- Duplicate POS line stock validation: **Regression tested**
+- Return quantity and terminal status idempotency: **Regression tested**
+- Purchase receiving applies to itemized products only: **Regression tested**
+- Invalid business dates rejected: **Regression tested**
+- Empty dashboard values and UI states: **Regression tested**
+- JavaScript syntax checks across server, database, frontend, scripts, and tests: **CI**
+- Playwright Chromium navigation, interactions, and responsive layouts: **CI**
+- GitHub Actions Node 22 and Node 24: **CI**
+
+This report reflects automated checks on the current audit branch; merge and main-branch CI are verified separately.
