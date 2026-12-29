@@ -412,6 +412,30 @@ test('a quote can be converted into an invoice only once', async () => {
   assert.equal(invoices.rows.filter((invoice) => invoice.quote_id === quote.id).length, 1);
 });
 
+
+test('dashboard margin is calculated from current-month sales, not seeded P&L data', async () => {
+  const levels = await (await fetch(`${baseUrl}/api/levels`)).json();
+  const product = levels.rows.find((row) => row.tac > 0);
+  const warehouses = await (await fetch(`${baseUrl}/api/warehouses`)).json();
+  const warehouse = warehouses.rows.find((row) => row.code === 'TAC');
+  assert.ok(product && warehouse);
+
+  const sale = await api('/api/sales', {
+    method: 'POST',
+    body: { warehouse_id: warehouse.id, items: [{ product_id: product.id, qty: 1 }] },
+  });
+  assert.equal(sale.status, 201);
+
+  const month = new Date().toISOString().slice(0, 7);
+  const sales = (await (await fetch(`${baseUrl}/api/sales?period=all`)).json()).rows
+    .filter((row) => row.created_at.slice(0, 7) === month);
+  const revenue = sales.reduce((sum, row) => sum + row.total, 0);
+  const grossProfit = sales.reduce((sum, row) => sum + row.total - row.cost_total, 0);
+  const expected = revenue > 0 ? Number(((grossProfit / revenue) * 100).toFixed(1)) : 0;
+  const dashboard = await (await fetch(`${baseUrl}/api/dashboard`)).json();
+  assert.equal(dashboard.marginPct, expected);
+});
+
 test('empty database returns real zero metrics and empty collections', async () => {
   const emptyDb = new DatabaseSync(dbPath);
   emptyDb.exec(`
