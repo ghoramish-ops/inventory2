@@ -299,6 +299,34 @@ test('reorder action creates an itemized purchase order for the alerted product'
   assert.equal(after, before + result.qty);
 });
 
+
+test('rejects impossible business dates instead of persisting malformed values', async () => {
+  const products = await (await fetch(`${baseUrl}/api/products`)).json();
+  const product = products.rows[0];
+  const warehouses = await (await fetch(`${baseUrl}/api/warehouses`)).json();
+  const warehouse = warehouses.rows[0];
+  const badPurchase = await api('/api/purchases', {
+    method: 'POST',
+    body: {
+      supplier_id: product.supplier_id,
+      warehouse_id: warehouse.id,
+      product_id: product.id,
+      qty: 1,
+      unit_cost: product.cost_price,
+      due_date: '2026-02-30',
+    },
+  });
+  assert.equal(badPurchase.status, 400);
+  assert.match((await badPurchase.json()).error, /real date/);
+
+  const badQuote = await api('/api/quotes', {
+    method: 'POST',
+    body: { customer_name: 'Date Test', note: 'Invalid date test', total: 10, valid_until: '2026-02-30' },
+  });
+  assert.equal(badQuote.status, 400);
+  assert.match((await badQuote.json()).error, /real date/);
+});
+
 test('empty database returns real zero metrics and empty collections', async () => {
   const emptyDb = new DatabaseSync(dbPath);
   emptyDb.exec(`
