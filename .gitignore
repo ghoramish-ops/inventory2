@@ -5,6 +5,7 @@
 
 # Local databases and runtime logs
 data/*.db
+data/*.db-*
 data/*.sqlite
 data/*.sqlite-*
 logs/
