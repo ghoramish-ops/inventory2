@@ -130,6 +130,11 @@ function toPosInt(val, fallback = 0) {
   const n = Number(val);
   return Number.isFinite(n) ? Math.max(0, Math.floor(n)) : fallback;
 }
+function isValidIsoDate(value) {
+  if (typeof value !== 'string' || !/^\\d{4}-\\d{2}-\\d{2}$/.test(value)) return false;
+  const parsed = new Date(value + 'T00:00:00.000Z');
+  return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+}
 function toNonNegNum(val, fallback = 0) {
   const n = Number(val);
   return Number.isFinite(n) ? Math.max(0, Number(n.toFixed(2))) : fallback;
@@ -970,7 +975,11 @@ app.post('/api/quotes', (req, res) => {
   const customerName = sanitizeStr(req.body.customer_name, 100);
   const note = sanitizeStr(req.body.note, 200);
   const total = toNonNegNum(req.body.total);
-  const validUntil = sanitizeStr(req.body.valid_until, 20) || new Date(Date.now() + 14 * 86400000).toISOString().slice(0, 10);
+  const suppliedValidUntil = sanitizeStr(req.body.valid_until, 20);
+  if (suppliedValidUntil && !isValidIsoDate(suppliedValidUntil)) {
+    return res.status(400).json({ error: 'Quote validity date must be a real date in YYYY-MM-DD format.' });
+  }
+  const validUntil = suppliedValidUntil || new Date(Date.now() + 14 * 86400000).toISOString().slice(0, 10);
   if (!customerName || !note) return res.status(400).json({ error: 'Customer and note are required.' });
   const qNum = `QT-${Math.floor(1100 + Math.random() * 8000)}`;
   const info = db.prepare("INSERT INTO quotes (quote_number, customer_name, note, total, valid_until, status) VALUES (?, ?, ?, ?, ?, 'Sent')").run(qNum, customerName, note, total, validUntil);
@@ -1128,7 +1137,11 @@ app.post('/api/purchases', (req, res) => {
     items.push({ product_id: product.id, product_name: product.name, qty, unit_cost: unitCost });
   }
 
-  const dueDate = sanitizeStr(req.body.due_date, 20) || new Date(Date.now() + 10 * 86400000).toISOString().slice(0, 10);
+  const suppliedDueDate = sanitizeStr(req.body.due_date, 20);
+  if (suppliedDueDate && !isValidIsoDate(suppliedDueDate)) {
+    return res.status(400).json({ error: 'Purchase due date must be a real date in YYYY-MM-DD format.' });
+  }
+  const dueDate = suppliedDueDate || new Date(Date.now() + 10 * 86400000).toISOString().slice(0, 10);
   const unitsTotal = items.reduce((sum, item) => sum + item.qty, 0);
   const totalCost = Number(items.reduce((sum, item) => sum + item.qty * item.unit_cost, 0).toFixed(2));
   const itemsSummary = items.map((item) => `${item.product_name} × ${item.qty}`).join(', ').slice(0, 200);
