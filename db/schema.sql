@@ -239,6 +239,17 @@ CREATE TABLE IF NOT EXISTS purchase_orders (
   FOREIGN KEY (warehouse_id) REFERENCES warehouses(id) ON DELETE RESTRICT
 );
 
+CREATE TABLE IF NOT EXISTS purchase_order_items (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  purchase_order_id INTEGER NOT NULL,
+  product_id INTEGER NOT NULL,
+  qty INTEGER NOT NULL CHECK (qty >= 1),
+  unit_cost REAL NOT NULL CHECK (unit_cost >= 0),
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  FOREIGN KEY (purchase_order_id) REFERENCES purchase_orders(id) ON DELETE CASCADE,
+  FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE RESTRICT
+);
+
 CREATE TABLE IF NOT EXISTS pnl_monthly (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   month_key TEXT NOT NULL UNIQUE,
