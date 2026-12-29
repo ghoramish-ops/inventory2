@@ -41,7 +41,8 @@ window.PagesPurchasing = (() => {
                 <strong>${UI.money(po.total_cost)} <span class="muted" style="font-weight:500;">(${po.units_total} units)</span></strong>
                 <div class="flex-wrap">
                   ${po.status === 'Draft' ? `<button type="button" class="btn btn-sm" data-po-st="${po.id}:Ordered">Mark ordered</button>` : ''}
-                  ${po.status !== 'Received' ? `<button type="button" class="btn btn-primary btn-sm" data-po-st="${po.id}:Received">Receive stock</button>` : ''}
+                  ${po.status !== 'Received' && po.item_count > 0 ? `<button type="button" class="btn btn-primary btn-sm" data-po-st="${po.id}:Received">Receive stock</button>` : ''}
+                  ${po.status !== 'Received' && po.item_count === 0 ? '<span class="row-sub">No itemized product lines; receiving is disabled.</span>' : ''}
                 </div>
               </div>
             </div>`;
@@ -52,10 +53,14 @@ window.PagesPurchasing = (() => {
       el.querySelectorAll('[data-po-tab]').forEach((b) => b.onclick = () => { tab = b.dataset.poTab; render(); });
       el.querySelectorAll('[data-po-st]').forEach((b) => b.onclick = async () => {
         const [id, status] = b.dataset.poSt.split(':');
-        await API.patch(`/api/purchases/${id}`, { status });
-        UI.toast(`Order updated to ${status}`, 'good');
-        App.refreshBadges();
-        render();
+        try {
+          await API.patch(`/api/purchases/${id}`, { status });
+          UI.toast(`Order updated to ${status}`, 'good');
+          App.refreshBadges();
+          render();
+        } catch (error) {
+          UI.toast(error.message, 'bad');
+        }
       });
     }
     await render();
