@@ -359,6 +359,20 @@ test('backup export includes every persisted business table', async () => {
   }
 });
 
+
+test('brand sales and stock totals are not multiplied by warehouse joins', async () => {
+  const products = (await (await fetch(`${baseUrl}/api/products`)).json()).rows;
+  const brands = (await (await fetch(`${baseUrl}/api/brands`)).json()).rows;
+  for (const brand of brands) {
+    const matching = products.filter((product) => product.brand_id === brand.id);
+    const expectedUnits = matching.reduce((sum, product) => sum + product.on_hand, 0);
+    const expectedSales = matching.reduce((sum, product) => sum + product.sold_30d * product.retail_price, 0);
+    assert.equal(brand.product_count, matching.length);
+    assert.equal(brand.on_hand, expectedUnits);
+    assert.ok(Math.abs(brand.sales_30d - expectedSales) < 0.01);
+  }
+});
+
 test('empty database returns real zero metrics and empty collections', async () => {
   const emptyDb = new DatabaseSync(dbPath);
   emptyDb.exec(`
