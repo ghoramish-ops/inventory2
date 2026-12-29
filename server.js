@@ -626,13 +626,21 @@ app.get('/api/brands', (req, res) => {
   const sort = sanitizeStr(req.query.sort || 'sales', 20);
   let rows = db.prepare(`
     SELECT b.*,
-      COUNT(DISTINCT p.id) AS product_count,
-      COALESCE(SUM(sl.qty),0) AS on_hand,
-      COALESCE(SUM(p.sold_30d * p.retail_price),0) AS sales_30d,
-      COALESCE(AVG(CASE WHEN p.retail_price > 0 THEN ((p.retail_price - p.cost_price)/p.retail_price)*100 END),0) AS margin_pct
+      COUNT(p.id) AS product_count,
+      COALESCE(SUM(p.on_hand),0) AS on_hand,
+      COALESCE(SUM(p.sales_30d),0) AS sales_30d,
+      COALESCE(AVG(p.margin_pct),0) AS margin_pct
     FROM brands b
-    LEFT JOIN products p ON p.brand_id = b.id AND p.archived = 0
-    LEFT JOIN stock_levels sl ON sl.product_id = p.id
+    LEFT JOIN (
+      SELECT p.id, p.brand_id,
+        COALESCE(SUM(sl.qty),0) AS on_hand,
+        p.sold_30d * p.retail_price AS sales_30d,
+        CASE WHEN p.retail_price > 0 THEN ((p.retail_price - p.cost_price) / p.retail_price) * 100 ELSE 0 END AS margin_pct
+      FROM products p
+      LEFT JOIN stock_levels sl ON sl.product_id = p.id
+      WHERE p.archived = 0
+      GROUP BY p.id
+    ) p ON p.brand_id = b.id
     GROUP BY b.id
   `).all();
   if (q) rows = rows.filter((r) => r.name.toLowerCase().includes(q) || r.country.toLowerCase().includes(q));
