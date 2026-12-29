@@ -205,7 +205,7 @@ window.App = (() => {
           <div class="field"><label>Product</label><select class="select" name="product_id" required>${prods.rows.map((p) => `<option value="${p.id}">${UI.esc(p.name)} · ${UI.esc(p.sku)}</option>`).join('')}</select></div>
           <div class="form-row-2">
             <div class="field"><label>Quantity</label><input class="input" name="qty" type="number" min="1" step="1" value="10" required /></div>
-            <div class="field"><label>Unit cost ($)</label><input class="input" name="unit_cost" type="number" step="0.01" min="0" value="0" required /></div>
+            <div class="field"><label>Unit cost ($)</label><input class="input" name="unit_cost" type="number" step="0.01" min="0" value="${prods.rows[0] ? prods.rows[0].cost_price : 0}" required /></div>
           </div>`,
         onSubmit: async (form) => {
           const res = await API.post('/api/purchases', form);
