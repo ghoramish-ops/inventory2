@@ -700,6 +700,8 @@ app.post('/api/variants', (req, res) => {
 app.patch('/api/variants/:id', (req, res) => {
   const id = toPosInt(req.params.id);
   const qty = toPosInt(req.body.qty);
+  const existing = db.prepare('SELECT id FROM product_variants WHERE id=?').get(id);
+  if (!existing) return res.status(404).json({ error: 'Variant not found.' });
   db.prepare('UPDATE product_variants SET qty = ? WHERE id = ?').run(qty, id);
   res.json({ ok: true, id, qty });
 });
@@ -763,6 +765,12 @@ app.post('/api/movements/adjust', (req, res) => {
   const newQty = toPosInt(req.body.new_qty);
   const note = sanitizeStr(req.body.note || 'Cycle count adjustment', 150);
   if (!productId || !warehouseId) return res.status(400).json({ error: 'Product and warehouse are required.' });
+  if (!db.prepare('SELECT id FROM products WHERE id=? AND archived=0').get(productId)) {
+    return res.status(400).json({ error: 'Select an active product.' });
+  }
+  if (!db.prepare('SELECT id FROM warehouses WHERE id=?').get(warehouseId)) {
+    return res.status(400).json({ error: 'Select a valid warehouse.' });
+  }
   const cur = db.prepare('SELECT qty FROM stock_levels WHERE product_id=? AND warehouse_id=?').get(productId, warehouseId);
   const oldQty = cur ? cur.qty : 0;
   const delta = newQty - oldQty;
@@ -846,10 +854,10 @@ app.get('/api/sales', (req, res) => {
   `).all();
   if (channel !== 'all') rows = rows.filter((r) => r.channel === channel);
   if (period === 'today') {
-    const latestDay = rows[0] ? rows[0].created_at.slice(0, 10) : '';
-    rows = rows.filter((r) => r.created_at.slice(0, 10) === latestDay);
+    const today = new Date().toISOString().slice(0, 10);
+    rows = rows.filter((r) => r.created_at.slice(0, 10) === today);
   } else if (period === '7d') {
-    const cutoff = new Date(Date.now() - 10 * 86400000).toISOString().slice(0, 10);
+    const cutoff = new Date(Date.now() - 6 * 86400000).toISOString().slice(0, 10);
     rows = rows.filter((r) => r.created_at.slice(0, 10) >= cutoff);
   }
   if (q) rows = rows.filter((r) => r.sale_number.toLowerCase().includes(q) || r.customer_name.toLowerCase().includes(q));
@@ -1002,6 +1010,7 @@ app.patch('/api/quotes/:id', (req, res) => {
   const id = toPosInt(req.params.id);
   const status = sanitizeStr(req.body.status, 20);
   if (!['Draft', 'Sent', 'Won', 'Lost'].includes(status)) return res.status(400).json({ error: 'Invalid status.' });
+  if (!db.prepare('SELECT id FROM quotes WHERE id=?').get(id)) return res.status(404).json({ error: 'Quote not found.' });
   db.prepare('UPDATE quotes SET status=? WHERE id=?').run(status, id);
   res.json({ ok: true });
 });
@@ -1009,6 +1018,10 @@ app.patch('/api/quotes/:id', (req, res) => {
 app.post('/api/quotes/:id/convert', (req, res) => {
   const q = db.prepare('SELECT * FROM quotes WHERE id=?').get(toPosInt(req.params.id));
   if (!q) return res.status(404).json({ error: 'Quote not found.' });
+  if (q.status === 'Lost') return res.status(409).json({ error: 'A lost quote cannot be converted to an invoice.' });
+  if (db.prepare('SELECT id FROM invoices WHERE quote_id=?').get(q.id)) {
+    return res.status(409).json({ error: 'This quote has already been converted to an invoice.' });
+  }
   const invNum = createReference('INV');
   const today = new Date().toISOString().slice(0, 10);
   const due = new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10);
@@ -1038,6 +1051,7 @@ app.patch('/api/invoices/:id', (req, res) => {
   const id = toPosInt(req.params.id);
   const status = sanitizeStr(req.body.status, 20);
   if (!['Unpaid', 'Overdue', 'Paid'].includes(status)) return res.status(400).json({ error: 'Invalid status.' });
+  if (!db.prepare('SELECT id FROM invoices WHERE id=?').get(id)) return res.status(404).json({ error: 'Invoice not found.' });
   db.prepare('UPDATE invoices SET status=? WHERE id=?').run(status, id);
   res.json({ ok: true });
 });
