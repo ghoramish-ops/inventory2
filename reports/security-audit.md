@@ -7,7 +7,7 @@
 | Runtime | Node.js 22.13.0+ checked in package metadata and at server startup | Passed |
 | Prepared statements | Database reads and writes use bound SQL parameters | Passed |
 | Input validation | String, numeric, enum, quantity, date, product, warehouse, and status validation on covered write routes | Passed |
-| CSRF protection | Double-submit cookie and X-CSRF-Token verification on state-changing API requests | Passed |
+| CSRF protection | HttpOnly, SameSite=Lax double-submit cookie and X-CSRF-Token verification on state-changing API requests | Passed |
 | Rate limiting | In-memory per-IP limiter on /api/ | Passed |
 | Content Security Policy | Restrictive same-origin policy with frame-ancestors none | Passed |
 | Security headers | nosniff, DENY framing, same-origin referrer, permissions policy, and COOP | Passed |
