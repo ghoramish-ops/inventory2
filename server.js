@@ -469,7 +469,7 @@ app.post('/api/alerts/reorder-all', (req, res) => {
   runInTransaction(db, () => {
     for (const a of openAlerts) {
       const qty = Math.max(a.reorder_point * 2, 12);
-      const poNum = `PO-${Math.floor(2100 + Math.random() * 8000)}`;
+      const poNum = createReference('PO');
       const due = new Date(Date.now() + 10 * 86400000).toISOString().slice(0, 10);
       const poInfo = db.prepare(`
         INSERT INTO purchase_orders (po_number, supplier_id, warehouse_id, status, due_date, items_summary, units_total, total_cost)
