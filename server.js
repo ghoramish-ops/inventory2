@@ -122,6 +122,10 @@ function verifyCsrf(req, res, next) {
 }
 
 // Helpers
+function createReference(prefix) {
+  return prefix + '-' + crypto.randomUUID().replace(/-/g, '').slice(0, 12).toUpperCase();
+}
+
 function sanitizeStr(val, max = 200) {
   if (typeof val !== 'string') return '';
   return val.trim().slice(0, max);
@@ -440,7 +444,7 @@ app.post('/api/alerts/:id/reorder', (req, res) => {
   if (!alert) return res.status(404).json({ error: 'Alert not found.' });
   const qty = Math.max(alert.reorder_point * 2, 12);
   const tac = db.prepare("SELECT id FROM warehouses WHERE code='TAC'").get();
-  const poNum = `PO-${Math.floor(2100 + Math.random() * 8000)}`;
+  const poNum = createReference('PO');
   const due = new Date(Date.now() + 10 * 86400000).toISOString().slice(0, 10);
   runInTransaction(db, () => {
     const poInfo = db.prepare(`
@@ -731,7 +735,7 @@ app.post('/api/movements/transfer', (req, res) => {
   if (!src || src.qty < qty) {
     return res.status(400).json({ error: `Insufficient stock at source warehouse (${src ? src.qty : 0} available).` });
   }
-  const ref = `TR-${Math.floor(1000 + Math.random() * 9000)}`;
+  const ref = createReference('TR');
   runInTransaction(db, () => {
     db.prepare("UPDATE stock_levels SET qty = qty - ?, updated_at=datetime('now') WHERE product_id=? AND warehouse_id=?").run(qty, productId, fromWhId);
     const dst = db.prepare('SELECT id FROM stock_levels WHERE product_id=? AND warehouse_id=?').get(productId, toWhId);
@@ -754,7 +758,7 @@ app.post('/api/movements/adjust', (req, res) => {
   const cur = db.prepare('SELECT qty FROM stock_levels WHERE product_id=? AND warehouse_id=?').get(productId, warehouseId);
   const oldQty = cur ? cur.qty : 0;
   const delta = newQty - oldQty;
-  const ref = `CT-${Math.floor(1000 + Math.random() * 9000)}`;
+  const ref = createReference('CT');
   runInTransaction(db, () => {
     if (cur) {
       db.prepare("UPDATE stock_levels SET qty=?, updated_at=datetime('now') WHERE product_id=? AND warehouse_id=?").run(newQty, productId, warehouseId);
@@ -870,7 +874,7 @@ app.post('/api/sales', (req, res) => {
   const taxRate = settings ? settings.tax_rate / 100 : 0;
   const cust = customerId ? db.prepare('SELECT id, name FROM customers WHERE id=?').get(customerId) : null;
   if (customerId && !cust) return res.status(400).json({ error: 'Customer not found.' });
-  const saleNum = `SL-${crypto.randomUUID().replace(/-/g, '').slice(0, 12).toUpperCase()}`;
+  const saleNum = createReference('SL');
 
   try {
     const result = runInTransaction(db, () => {
@@ -981,7 +985,7 @@ app.post('/api/quotes', (req, res) => {
   }
   const validUntil = suppliedValidUntil || new Date(Date.now() + 14 * 86400000).toISOString().slice(0, 10);
   if (!customerName || !note) return res.status(400).json({ error: 'Customer and note are required.' });
-  const qNum = `QT-${Math.floor(1100 + Math.random() * 8000)}`;
+  const qNum = createReference('QT');
   const info = db.prepare("INSERT INTO quotes (quote_number, customer_name, note, total, valid_until, status) VALUES (?, ?, ?, ?, ?, 'Sent')").run(qNum, customerName, note, total, validUntil);
   res.status(201).json({ ok: true, id: Number(info.lastInsertRowid), quote_number: qNum });
 });
@@ -997,7 +1001,7 @@ app.patch('/api/quotes/:id', (req, res) => {
 app.post('/api/quotes/:id/convert', (req, res) => {
   const q = db.prepare('SELECT * FROM quotes WHERE id=?').get(toPosInt(req.params.id));
   if (!q) return res.status(404).json({ error: 'Quote not found.' });
-  const invNum = `INV-${Math.floor(3100 + Math.random() * 6000)}`;
+  const invNum = createReference('INV');
   const today = new Date().toISOString().slice(0, 10);
   const due = new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10);
   runInTransaction(db, () => {
@@ -1056,7 +1060,7 @@ app.post('/api/returns', (req, res) => {
   if (!db.prepare('SELECT id FROM warehouses WHERE id=?').get(warehouseId)) {
     return res.status(400).json({ error: 'Invalid warehouse.' });
   }
-  const rtNum = `RT-${Math.floor(310 + Math.random() * 600)}`;
+  const rtNum = createReference('RT');
   const info = db.prepare("INSERT INTO returns (return_number, customer_name, product_id, product_name, warehouse_id, qty, reason, retail_value, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Requested')").run(rtNum, customerName, productId, p.name, warehouseId, qty, reason, Number((p.retail_price * qty).toFixed(2)));
   res.status(201).json({ ok: true, id: Number(info.lastInsertRowid), return_number: rtNum });
 });
