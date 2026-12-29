@@ -297,4 +297,6 @@ CREATE INDEX IF NOT EXISTS idx_sales_warehouse ON sales(warehouse_id);
 CREATE INDEX IF NOT EXISTS idx_invoices_status ON invoices(status);
 CREATE INDEX IF NOT EXISTS idx_quotes_status ON quotes(status);
 CREATE INDEX IF NOT EXISTS idx_po_status ON purchase_orders(status);
+CREATE INDEX IF NOT EXISTS idx_po_items_order ON purchase_order_items(purchase_order_id);
+CREATE INDEX IF NOT EXISTS idx_po_items_product ON purchase_order_items(product_id);
 CREATE INDEX IF NOT EXISTS idx_returns_status ON returns(status);
