@@ -393,6 +393,13 @@ test('missing resource updates and invalid stock adjustments return client error
     body: { product_id: 999999, warehouse_id: warehouse.id, new_qty: 3 },
   });
   assert.equal(adjustment.status, 400);
+  const products = await (await fetch(`${baseUrl}/api/products`)).json();
+  const product = products.rows[0];
+  const transfer = await api('/api/movements/transfer', {
+    method: 'POST',
+    body: { product_id: product.id, from_warehouse_id: warehouse.id, to_warehouse_id: 999999, qty: 1 },
+  });
+  assert.equal(transfer.status, 400);
   assert.equal((await api('/api/variants/999999', { method: 'PATCH', body: { qty: 2 } })).status, 404);
   assert.equal((await api('/api/quotes/999999', { method: 'PATCH', body: { status: 'Sent' } })).status, 404);
   assert.equal((await api('/api/invoices/999999', { method: 'PATCH', body: { status: 'Paid' } })).status, 404);
