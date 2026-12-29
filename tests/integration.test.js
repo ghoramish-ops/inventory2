@@ -238,6 +238,46 @@ test('return quantities and status transitions cannot duplicate inventory', asyn
   assert.equal(after, before + 1);
 });
 
+
+test('purchase receiving updates only itemized products and is idempotent', async () => {
+  const products = await (await fetch(`${baseUrl}/api/products`)).json();
+  const product = products.rows.find((row) => !row.archived);
+  const warehouses = await (await fetch(`${baseUrl}/api/warehouses`)).json();
+  const warehouse = warehouses.rows.find((row) => row.code === 'TAC');
+  assert.ok(product && warehouse);
+
+  const levelsBefore = await (await fetch(`${baseUrl}/api/levels`)).json();
+  const before = levelsBefore.rows.find((row) => row.id === product.id).tac;
+  const created = await api('/api/purchases', {
+    method: 'POST',
+    body: {
+      supplier_id: product.supplier_id,
+      warehouse_id: warehouse.id,
+      product_id: product.id,
+      qty: 2,
+      unit_cost: product.cost_price,
+    },
+  });
+  assert.equal(created.status, 201);
+  const order = await created.json();
+  const openOrders = await (await fetch(`${baseUrl}/api/purchases?tab=open`)).json();
+  assert.equal(openOrders.rows.find((row) => row.id === order.id).item_count, 1);
+
+  const received = await api(`/api/purchases/${order.id}`, { method: 'PATCH', body: { status: 'Received' } });
+  assert.equal(received.status, 200);
+  const repeated = await api(`/api/purchases/${order.id}`, { method: 'PATCH', body: { status: 'Received' } });
+  assert.equal(repeated.status, 200);
+  assert.equal((await repeated.json()).unchanged, true);
+  const levelsAfter = await (await fetch(`${baseUrl}/api/levels`)).json();
+  assert.equal(levelsAfter.rows.find((row) => row.id === product.id).tac, before + 2);
+
+  const legacy = openOrders.rows.find((row) => row.item_count === 0);
+  if (legacy) {
+    const rejected = await api(`/api/purchases/${legacy.id}`, { method: 'PATCH', body: { status: 'Received' } });
+    assert.equal(rejected.status, 409);
+  }
+});
+
 test('empty database returns real zero metrics and empty collections', async () => {
   const emptyDb = new DatabaseSync(dbPath);
   emptyDb.exec(`
