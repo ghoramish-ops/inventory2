@@ -306,8 +306,8 @@ app.get('/api/dashboard', (req, res) => {
   `).all(...(whId ? [whId] : []));
 
   const marginRow = db.prepare(`
-    SELECT COALESCE(SUM(revenue - cogs),0) AS gp, COALESCE(SUM(revenue),0) AS rev
-    FROM pnl_monthly WHERE month_key = strftime('%Y-%m', 'now')
+    SELECT COALESCE(SUM(total - cost_total),0) AS gp, COALESCE(SUM(total),0) AS rev
+    FROM sales WHERE substr(created_at,1,7) = strftime('%Y-%m', 'now')
   `).get();
   const marginPct = marginRow && marginRow.rev > 0 ? Number(((marginRow.gp / marginRow.rev) * 100).toFixed(1)) : 0;
 
