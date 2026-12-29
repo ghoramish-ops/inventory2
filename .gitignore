@@ -1,0 +1,15 @@
+# Local environment and generated files
+.env
+.env.*
+!.env.example
+
+# Local databases and runtime logs
+data/*.db
+data/*.sqlite
+data/*.sqlite-*
+logs/
+
+# Dependencies and browser-test artifacts
+node_modules/
+playwright-report/
+test-results/
