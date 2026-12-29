@@ -86,6 +86,39 @@ test.describe('CRUD, Search, Filter & Persistence', () => {
   });
 });
 
+
+test('dashboard renders truthful empty states without fabricated figures', async ({ page }) => {
+  await page.route('**/api/dashboard*', (route) => route.fulfill({
+    status: 200,
+    contentType: 'application/json',
+    body: JSON.stringify({
+      totalUnits: 0,
+      valueAtCost: 0,
+      retailValue: 0,
+      salesToday: 0,
+      salesTodayOrders: 0,
+      marginPct: 0,
+      openAlertsCount: 0,
+      warehouses: [],
+      sales7d: [],
+      sales7dTotal: 0,
+      inOutTrend: [],
+      bestSellers: [],
+      nextToRestock: [],
+      latestMovements: [],
+      byCategory: [],
+    }),
+  }));
+  await page.goto(`${BASE_URL}/dashboard`, { waitUntil: 'networkidle' });
+  await expect(page.locator('#main-content')).toContainText('No sales recorded in this period.');
+  await expect(page.locator('#main-content')).toContainText('No stock movement history yet.');
+  await expect(page.locator('#main-content')).toContainText('No sales data available yet.');
+  await expect(page.locator('#main-content')).toContainText('No stock movements yet.');
+  await expect(page.locator('#main-content')).toContainText('No stock valuation data available yet.');
+  await expect(page.locator('#main-content')).not.toContainText('0.3% vs Dec 4');
+  await expect(page.locator('#main-content')).not.toContainText('49.9%');
+});
+
 test.describe('Responsive Viewports (No Horizontal Overflow)', () => {
   for (const vp of VIEWPORTS) {
     test(`dashboard has no horizontal overflow at ${vp.width}x${vp.height}`, async ({ page }) => {
