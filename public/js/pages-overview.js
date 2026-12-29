@@ -2,8 +2,8 @@ window.PagesOverview = (() => {
   async function dashboard(el, state) {
     const data = await API.get(`/api/dashboard?warehouse=${encodeURIComponent(state.warehouse)}`);
     const topRestock = data.nextToRestock[0];
-    const totalCatCost = data.byCategory.reduce((s, c) => s + c.at_cost, 0) || 1;
-    const maxSeller = data.bestSellers[0] ? data.bestSellers[0].sold_30d : 1;
+    const totalCatCost = data.byCategory.reduce((s, c) => s + c.at_cost, 0);
+    const maxSeller = Math.max(0, ...data.bestSellers.map((p) => p.sold_30d));
 
     el.innerHTML = `
       <div class="page-header anim-in">
@@ -21,13 +21,12 @@ window.PagesOverview = (() => {
         <section class="card">
           <div class="card-header">
             <span class="card-title">Stock on hand</span>
-            <span class="badge badge-good">↑ 0.3% vs Dec 4</span>
+            <span class="badge badge-neutral">Current total</span>
           </div>
           <div class="kpi-value">${UI.num(data.totalUnits)} <span class="muted" style="font-size:1rem;font-weight:500;">units</span></div>
-          <div class="mt-2">${Charts.sparkline(data.sparkline)}</div>
           <div class="divider"></div>
           <div style="display:grid;gap:9px;">
-            ${data.warehouses.map((w) => `
+            ${data.warehouses.length ? data.warehouses.map((w) => `
               <div>
                 <div class="flex-between" style="font-size:0.82rem;margin-bottom:4px;">
                   <span>${UI.esc(w.name)}</span>
@@ -35,7 +34,7 @@ window.PagesOverview = (() => {
                 </div>
                 <div class="progress-track"><div class="progress-fill teal" style="width:${w.sharePct}%"></div></div>
               </div>
-            `).join('')}
+            `).join('') : '<div class="empty-state">No warehouses configured.</div>'}
           </div>
         </section>
 
@@ -59,9 +58,9 @@ window.PagesOverview = (() => {
               <div class="kpi-delta muted">${data.salesTodayOrders} order(s)</div>
             </div>
             <div class="kpi-mini">
-              <div class="kpi-label">Margin December</div>
+              <div class="kpi-label">Margin this month</div>
               <div class="kpi-value-sm mt-2">${data.marginPct}%</div>
-              <div class="kpi-delta up">Healthy</div>
+              <div class="kpi-delta muted">Gross margin</div>
             </div>
           </div>
         </section>
@@ -87,7 +86,7 @@ window.PagesOverview = (() => {
                 <span class="row-title">${UI.esc(r.name)}</span>
                 <span class="badge badge-warn">${r.on_hand} left</span>
               </div>
-            `).join('')}
+            `).join('') : '<div class="empty-state">No stock valuation data available yet.</div>'}
           </div>
         </section>
       </div>
@@ -101,7 +100,7 @@ window.PagesOverview = (() => {
             </div>
             <span class="badge badge-good">Live</span>
           </div>
-          ${Charts.barChart(data.sales7d.map((d) => ({ label: UI.shortDate(d.day), value: d.revenue, title: UI.money(d.revenue) })))}
+          ${data.sales7d.length ? Charts.barChart(data.sales7d.map((d) => ({ label: UI.shortDate(d.day), value: d.revenue, title: UI.money(d.revenue) }))) : '<div class="empty-state">No sales recorded in this period.</div>'}
         </section>
 
         <section class="card">
@@ -112,11 +111,11 @@ window.PagesOverview = (() => {
               <span><span class="legend-swatch" style="background:var(--accent-2)"></span>In</span>
             </div>
           </div>
-          ${Charts.dualLineChart(
+          ${data.inOutTrend.length ? Charts.dualLineChart(
             data.inOutTrend.map((d) => UI.shortDate(d.day)),
             data.inOutTrend.map((d) => d.units_out),
             data.inOutTrend.map((d) => d.units_in)
-          )}
+          ) : '<div class="empty-state">No stock movement history yet.</div>'}
         </section>
       </div>
 
@@ -124,20 +123,20 @@ window.PagesOverview = (() => {
         <section class="card">
           <div class="card-header"><span class="card-title">Best sellers</span><span class="card-meta">30 days</span></div>
           <div style="display:grid;gap:10px;">
-            ${data.bestSellers.map((p) => `
+            ${data.bestSellers.length ? data.bestSellers.map((p) => `
               <div class="bar-row">
                 <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${UI.esc(p.name)}</span>
-                <div class="progress-track"><div class="progress-fill" style="width:${Math.round((p.sold_30d / maxSeller) * 100)}%"></div></div>
+                <div class="progress-track"><div class="progress-fill" style="width:${maxSeller > 0 ? Math.round((p.sold_30d / maxSeller) * 100) : 0}%"></div></div>
                 <span class="num fw-600">${p.sold_30d}</span>
               </div>
-            `).join('')}
+            `).join('') : '<div class="empty-state">No sales data available yet.</div>'}
           </div>
         </section>
 
         <section class="card">
           <div class="card-header"><span class="card-title">Latest movements</span><a href="/movements" data-route="/movements" class="card-meta">View all</a></div>
           <div class="activity-list">
-            ${data.latestMovements.map((m) => `
+            ${data.latestMovements.length ? data.latestMovements.map((m) => `
               <div class="activity-item">
                 <div>
                   <div class="fw-600" style="font-size:0.84rem;">${UI.esc(m.product_name)}</div>
@@ -145,17 +144,17 @@ window.PagesOverview = (() => {
                 </div>
                 <span class="badge ${m.qty_delta < 0 ? 'badge-bad' : 'badge-good'}">${m.qty_delta > 0 ? '+' : ''}${m.qty_delta}</span>
               </div>
-            `).join('')}
+            `).join('') : '<div class="empty-state">No stock movements yet.</div>'}
           </div>
         </section>
 
         <section class="card">
           <div class="card-header"><span class="card-title">Value by category</span><span class="card-meta">At cost</span></div>
           <div class="seg-bar">
-            ${data.byCategory.map((c) => `<div style="width:${(c.at_cost / totalCatCost) * 100}%;background:${UI.esc(c.color)}" title="${UI.esc(c.name)}: ${UI.money(c.at_cost)}"></div>`).join('')}
+            ${totalCatCost > 0 ? data.byCategory.map((c) => `<div style="width:${(c.at_cost / totalCatCost) * 100}%;background:${UI.esc(c.color)}" title="${UI.esc(c.name)}: ${UI.money(c.at_cost)}"></div>`).join('') : ''}
           </div>
           <div class="legend-list">
-            ${data.byCategory.map((c) => `
+            ${data.byCategory.length && totalCatCost > 0 ? data.byCategory.map((c) => `
               <div class="legend-item">
                 <span><span class="legend-swatch" style="background:${UI.esc(c.color)}"></span>${UI.esc(c.name)}</span>
                 <span class="fw-600">${UI.money(c.at_cost)} <span class="muted">${Math.round((c.at_cost / totalCatCost) * 100)}%</span></span>
