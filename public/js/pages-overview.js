@@ -86,7 +86,7 @@ window.PagesOverview = (() => {
                 <span class="row-title">${UI.esc(r.name)}</span>
                 <span class="badge badge-warn">${r.on_hand} left</span>
               </div>
-            `).join('') : '<div class="empty-state">No stock valuation data available yet.</div>'}
+            `).join('')}
           </div>
         </section>
       </div>
@@ -159,7 +159,7 @@ window.PagesOverview = (() => {
                 <span><span class="legend-swatch" style="background:${UI.esc(c.color)}"></span>${UI.esc(c.name)}</span>
                 <span class="fw-600">${UI.money(c.at_cost)} <span class="muted">${Math.round((c.at_cost / totalCatCost) * 100)}%</span></span>
               </div>
-            `).join('')}
+            `).join('') : '<div class="empty-state">No stock valuation data available yet.</div>'}
           </div>
         </section>
       </div>
