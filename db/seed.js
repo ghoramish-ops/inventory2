@@ -4,15 +4,21 @@ require('dotenv').config();
 const { getDb, closeDb, runInTransaction } = require('./database');
 
 function seedDatabase(db, { force = false } = {}) {
-  const existing = db.prepare('SELECT COUNT(*) AS cnt FROM products').get();
-  if (!force && existing && existing.cnt > 0) {
+  const existing = db.prepare(`
+    SELECT
+      EXISTS(SELECT 1 FROM workspace_settings) AS has_settings,
+      EXISTS(SELECT 1 FROM warehouses) AS has_warehouses,
+      EXISTS(SELECT 1 FROM categories) AS has_categories,
+      EXISTS(SELECT 1 FROM products) AS has_products
+  `).get();
+  if (!force && existing && Object.values(existing).some(Boolean)) {
     return { seeded: false, reason: 'already_populated' };
   }
 
   return runInTransaction(db, () => {
     if (force) {
       const tables = [
-        'bookmarks', 'notifications', 'pnl_monthly', 'purchase_orders',
+        'bookmarks', 'notifications', 'pnl_monthly', 'purchase_order_items', 'purchase_orders',
         'returns', 'invoices', 'quotes', 'sale_items', 'sales',
         'customers', 'stock_movements', 'stock_alerts', 'product_variants',
         'stock_levels', 'products', 'suppliers', 'brands', 'categories',

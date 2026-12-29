@@ -2,15 +2,19 @@
 
 | Control | Implementation | Status |
 | --- | --- | --- |
-| No auth libraries | Zero `bcrypt`, `bcryptjs`, `passport`, `jsonwebtoken` in `package.json` | Passed |
-| Prepared statements | All SQL queries use `db.prepare(...).run/get/all(...)` parameterized bindings | Passed |
-| Input validation | `sanitizeStr`, `toPosInt`, `toNonNegNum`, enum whitelists on every write route | Passed |
-| CSRF protection | Double-submit cookie (`horalo_csrf`) + `X-CSRF-Token` verification on POST/PATCH/DELETE | Passed |
-| Rate limiting | Sliding-window in-memory limiter on `/api/` (`RATE_LIMIT_MAX=300` / 60s) | Passed |
-| Content Security Policy | `default-src 'self'; script-src 'self'; frame-ancestors 'none'` | Passed |
-| Security headers | `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy`, `Permissions-Policy`, COOP | Passed |
-| Output escaping | `UI.esc()` escapes `& < > " '` on all dynamic HTML interpolations | Passed |
-| CSV formula neutralization | Leading `= + - @` prefixed with `'` in `csvCell()` | Passed |
-| Request size limits | `express.json({ limit: '1mb' })` + safe 413 response | Passed |
-| Safe error handling | Generic 500 JSON message; no stack traces or secrets returned | Passed |
-| Secrets hygiene | `.env` excluded by `.gitignore`; only safe `.env.example` committed | Passed |
+| Authentication boundary | Intentionally no login or user authentication | Explicit limitation |
+| Network exposure | Defaults to 127.0.0.1; non-loopback bind is rejected unless ALLOW_PUBLIC=true | Passed |
+| Runtime | Node.js 22.13.0+ checked in package metadata and at server startup | Passed |
+| Prepared statements | Database reads and writes use bound SQL parameters | Passed |
+| Input validation | String, numeric, enum, quantity, date, product, warehouse, and status validation on covered write routes | Passed |
+| CSRF protection | HttpOnly, SameSite=Lax double-submit cookie and X-CSRF-Token verification on state-changing API requests | Passed |
+| Rate limiting | In-memory per-IP limiter on /api/ | Passed |
+| Content Security Policy | Restrictive same-origin policy with frame-ancestors none | Passed |
+| Security headers | nosniff, DENY framing, same-origin referrer, permissions policy, and COOP | Passed |
+| Output escaping | UI.esc() is used for dynamic user-facing text interpolated into HTML | Passed |
+| CSV formula neutralization | Formula-leading cells are prefixed before CSV export | Passed |
+| Request size limits | Express JSON and URL-encoded parsers have configurable size limits | Passed |
+| Error handling | Generic server error responses avoid returning stack traces | Passed |
+| Secrets hygiene | Local .env remains untracked; .env.example contains non-secret defaults | Passed |
+
+CSRF protection is not authentication. ALLOW_PUBLIC=true is an explicit exposure override and does not make the no-auth application suitable for public internet use.

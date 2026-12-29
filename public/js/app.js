@@ -202,10 +202,10 @@ window.App = (() => {
         bodyHtml: `
           <div class="field"><label>Supplier</label><select class="select" name="supplier_id">${sups.rows.map((s) => `<option value="${s.id}">${UI.esc(s.name)}</option>`).join('')}</select></div>
           <div class="field"><label>Destination warehouse</label><select class="select" name="warehouse_id">${whs.rows.map((w) => `<option value="${w.id}">${UI.esc(w.name)}</option>`).join('')}</select></div>
-          <div class="field"><label>Items summary</label><input class="input" name="items_summary" placeholder="Kestrel Down Jacket × 10" required /></div>
+          <div class="field"><label>Product</label><select class="select" name="product_id" required>${prods.rows.map((p) => `<option value="${p.id}">${UI.esc(p.name)} · ${UI.esc(p.sku)}</option>`).join('')}</select></div>
           <div class="form-row-2">
-            <div class="field"><label>Total units</label><input class="input" name="units_total" type="number" min="1" value="10" required /></div>
-            <div class="field"><label>Total cost ($)</label><input class="input" name="total_cost" type="number" step="0.01" min="0" value="1200" required /></div>
+            <div class="field"><label>Quantity</label><input class="input" name="qty" type="number" min="1" step="1" value="10" required /></div>
+            <div class="field"><label>Unit cost ($)</label><input class="input" name="unit_cost" type="number" step="0.01" min="0" value="${prods.rows[0] ? prods.rows[0].cost_price : 0}" required /></div>
           </div>`,
         onSubmit: async (form) => {
           const res = await API.post('/api/purchases', form);

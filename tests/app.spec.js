@@ -2,7 +2,7 @@
 // Run on Node 22.5+ after installing @playwright/test: npx playwright test
 const { test, expect } = require('@playwright/test');
 
-const BASE_URL = process.env.BASE_URL || 'http://127.0.0.1:3000';
+const BASE_URL = process.env.BASE_URL || 'http://127.0.0.1:3100';
 
 const ALL_ROUTES = [
   '/dashboard', '/levels', '/alerts',
@@ -26,6 +26,7 @@ test.describe('No-Login & Direct Dashboard Access', () => {
   test('fresh context opens dashboard with zero login/auth controls', async ({ page }) => {
     await page.goto(BASE_URL, { waitUntil: 'networkidle' });
     await expect(page.locator('h1')).toHaveText('Dashboard');
+    await expect(page.locator('body')).not.toContainText('0.3% vs Dec 4');
     expect(await page.locator('input[type="password"]').count()).toBe(0);
     const bodyText = (await page.locator('body').innerText()).toLowerCase();
     expect(bodyText).not.toMatch(/\bsign in\b|\blog in\b|\bcreate account\b|\bregister\b/);
@@ -65,7 +66,7 @@ test.describe('Navigation, Theme & Keyboard Accessibility', () => {
 
 test.describe('CRUD, Search, Filter & Persistence', () => {
   test('create product, verify persistence across reload, and archive', async ({ page }) => {
-    const sku = `TST-${Date.now().toString().slice(-4)}`;
+    const sku = `TST-${Date.now().toString(36).toUpperCase()}`;
     await page.goto(`${BASE_URL}/products`, { waitUntil: 'networkidle' });
     await page.click('#pr-new');
     await page.fill('input[name="sku"]', sku);
@@ -83,6 +84,39 @@ test.describe('CRUD, Search, Filter & Persistence', () => {
     await page.locator('.pos-tile:not([disabled])').first().click();
     await expect(page.locator('#pos-charge')).toBeEnabled();
   });
+});
+
+
+test('dashboard renders truthful empty states without fabricated figures', async ({ page }) => {
+  await page.route('**/api/dashboard*', (route) => route.fulfill({
+    status: 200,
+    contentType: 'application/json',
+    body: JSON.stringify({
+      totalUnits: 0,
+      valueAtCost: 0,
+      retailValue: 0,
+      salesToday: 0,
+      salesTodayOrders: 0,
+      marginPct: 0,
+      openAlertsCount: 0,
+      warehouses: [],
+      sales7d: [],
+      sales7dTotal: 0,
+      inOutTrend: [],
+      bestSellers: [],
+      nextToRestock: [],
+      latestMovements: [],
+      byCategory: [],
+    }),
+  }));
+  await page.goto(`${BASE_URL}/dashboard`, { waitUntil: 'networkidle' });
+  await expect(page.locator('#main-content')).toContainText('No sales recorded in this period.');
+  await expect(page.locator('#main-content')).toContainText('No stock movement history yet.');
+  await expect(page.locator('#main-content')).toContainText('No sales data available yet.');
+  await expect(page.locator('#main-content')).toContainText('No stock movements yet.');
+  await expect(page.locator('#main-content')).toContainText('No stock valuation data available yet.');
+  await expect(page.locator('#main-content')).not.toContainText('0.3% vs Dec 4');
+  await expect(page.locator('#main-content')).not.toContainText('49.9%');
 });
 
 test.describe('Responsive Viewports (No Horizontal Overflow)', () => {

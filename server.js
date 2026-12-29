@@ -1,15 +1,36 @@
 'use strict';
 
+const [nodeMajor, nodeMinor] = process.versions.node.split('.').map(Number);
+if (nodeMajor < 22 || (nodeMajor === 22 && nodeMinor < 13)) {
+  throw new Error('Node.js 22.13.0 or newer is required; running ' + process.versions.node + '.');
+}
+
 require('dotenv').config();
 const crypto = require('node:crypto');
 const path = require('node:path');
+const net = require('node:net');
 const express = require('express');
 const { getDb, runInTransaction } = require('./db/database');
 const { seedDatabase } = require('./db/seed');
 
 const app = express();
 const PORT = Number(process.env.PORT) || 3000;
-const HOST = process.env.HOST || '127.0.0.1';
+const HOST = (process.env.HOST || '').trim() || '127.0.0.1';
+const allowPublic = String(process.env.ALLOW_PUBLIC || '').toLowerCase() === 'true';
+
+function isLoopbackHost(host) {
+  const rawHost = String(host).toLowerCase();
+  const normalized = rawHost.startsWith('[') && rawHost.endsWith(']') ? rawHost.slice(1, -1) : rawHost;
+  if (normalized === 'localhost') return true;
+  const version = net.isIP(normalized);
+  if (version === 6) return normalized === '::1';
+  if (version === 4) return Number(normalized.split('.')[0]) === 127;
+  return false;
+}
+
+if (!isLoopbackHost(HOST) && !allowPublic) {
+  throw new Error('Refusing to bind to non-loopback host "' + HOST + '" without ALLOW_PUBLIC=true. This app has no authentication.');
+}
 const BODY_LIMIT = process.env.BODY_LIMIT || '1mb';
 const RATE_LIMIT_WINDOW_MS = Number(process.env.RATE_LIMIT_WINDOW_MS) || 60000;
 const RATE_LIMIT_MAX = Number(process.env.RATE_LIMIT_MAX) || 300;
@@ -17,9 +38,18 @@ const RATE_LIMIT_MAX = Number(process.env.RATE_LIMIT_MAX) || 300;
 const db = getDb();
 seedDatabase(db, { force: false });
 
+function getActorName() {
+  const settings = db.prepare('SELECT profile_name FROM workspace_settings WHERE id=1').get();
+  return sanitizeStr(settings && settings.profile_name, 100) || 'System';
+}
+
 app.disable('x-powered-by');
 app.use(express.json({ limit: BODY_LIMIT }));
 app.use(express.urlencoded({ extended: false, limit: BODY_LIMIT }));
+app.use((req, res, next) => {
+  if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) req.body = {};
+  next();
+});
 
 // Security headers (strict CSP, no unsafe-inline scripts)
 app.use((req, res, next) => {
@@ -43,7 +73,9 @@ function parseCookies(header) {
     const idx = part.indexOf('=');
     if (idx === -1) continue;
     const k = part.slice(0, idx).trim();
-    const v = decodeURIComponent(part.slice(idx + 1).trim());
+    const rawValue = part.slice(idx + 1).trim();
+    let v;
+    try { v = decodeURIComponent(rawValue); } catch (_) { v = rawValue; }
     out[k] = v;
   }
   return out;
@@ -58,7 +90,7 @@ app.use((req, res, next) => {
     token = crypto.randomBytes(24).toString('hex');
     res.setHeader(
       'Set-Cookie',
-      `${CSRF_COOKIE}=${token}; Path=/; SameSite=Lax; Max-Age=86400`
+      `${CSRF_COOKIE}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=86400`
     );
   }
   req.csrfToken = token;
@@ -95,6 +127,10 @@ function verifyCsrf(req, res, next) {
 }
 
 // Helpers
+function createReference(prefix) {
+  return prefix + '-' + crypto.randomUUID().replace(/-/g, '').slice(0, 12).toUpperCase();
+}
+
 function sanitizeStr(val, max = 200) {
   if (typeof val !== 'string') return '';
   return val.trim().slice(0, max);
@@ -102,6 +138,11 @@ function sanitizeStr(val, max = 200) {
 function toPosInt(val, fallback = 0) {
   const n = Number(val);
   return Number.isFinite(n) ? Math.max(0, Math.floor(n)) : fallback;
+}
+function isValidIsoDate(value) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const parsed = new Date(value + 'T00:00:00.000Z');
+  return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
 }
 function toNonNegNum(val, fallback = 0) {
   const n = Number(val);
@@ -151,11 +192,14 @@ function getWarehouseFilterId(whParam) {
 // Public static files
 app.use(express.static(path.join(__dirname, 'public'), { extensions: ['html'] }));
 
-// API routes
-app.get('/api/health', (req, res) => {
+// Health endpoints are intentionally public and read-only.
+function healthHandler(req, res) {
   res.json({ ok: true, service: 'horalo-clone', authRequired: false, ts: new Date().toISOString() });
-});
+}
+app.get('/health', healthHandler);
+app.get('/api/health', healthHandler);
 
+// API routes
 app.get('/api/csrf-token', (req, res) => {
   res.json({ csrfToken: req.csrfToken });
 });
@@ -215,19 +259,20 @@ app.get('/api/dashboard', (req, res) => {
 
   const salesTodayRow = db.prepare(`
     SELECT COALESCE(SUM(total),0) AS total, COUNT(*) AS cnt FROM sales
-    WHERE substr(created_at,1,10) = (SELECT MAX(substr(created_at,1,10)) FROM sales)
+    WHERE substr(created_at,1,10) = date('now')
     ${whId ? 'AND warehouse_id = ?' : ''}
   `).get(...(whId ? [whId] : []));
 
   const sales7d = db.prepare(`
     SELECT substr(created_at,1,10) AS day, ROUND(SUM(total),2) AS revenue, COUNT(*) AS orders
-    FROM sales ${whId ? 'WHERE warehouse_id = ?' : ''}
-    GROUP BY day ORDER BY day DESC LIMIT 7
+    FROM sales WHERE substr(created_at,1,10) >= date('now','-6 days')
+    ${whId ? 'AND warehouse_id = ?' : ''}
+    GROUP BY day ORDER BY day DESC
   `).all(...(whId ? [whId] : [])).reverse();
 
   const bestSellers = db.prepare(`
     SELECT p.id, p.sku, p.name, p.sold_30d, p.color, p.retail_price
-    FROM products p WHERE p.archived = 0
+    FROM products p WHERE p.archived = 0 AND p.sold_30d > 0
     ORDER BY p.sold_30d DESC LIMIT 6
   `).all();
 
@@ -266,10 +311,12 @@ app.get('/api/dashboard', (req, res) => {
   `).all(...(whId ? [whId] : []));
 
   const marginRow = db.prepare(`
-    SELECT COALESCE(SUM(revenue - cogs),0) AS gp, COALESCE(SUM(revenue),0) AS rev
-    FROM pnl_monthly WHERE month_key = '2026-12'
+    SELECT
+      COALESCE(SUM(subtotal * (1 - discount_pct / 100.0) - cost_total),0) AS gp,
+      COALESCE(SUM(subtotal * (1 - discount_pct / 100.0)),0) AS rev
+    FROM sales WHERE substr(created_at,1,7) = strftime('%Y-%m', 'now')
   `).get();
-  const marginPct = marginRow && marginRow.rev > 0 ? Number(((marginRow.gp / marginRow.rev) * 100).toFixed(1)) : 49.9;
+  const marginPct = marginRow && marginRow.rev > 0 ? Number(((marginRow.gp / marginRow.rev) * 100).toFixed(1)) : 0;
 
   const openAlertsCount = db.prepare("SELECT COUNT(*) AS cnt FROM stock_alerts WHERE status = 'open'").get().cnt;
 
@@ -300,7 +347,6 @@ app.get('/api/dashboard', (req, res) => {
     nextToRestock,
     latestMovements,
     byCategory,
-    sparkline: [1645, 1652, 1648, 1660, 1655, 1670, 1664, 1674, 1672, scopedStock.units],
   });
 });
 
@@ -403,15 +449,17 @@ app.post('/api/alerts/:id/reorder', (req, res) => {
     FROM stock_alerts a JOIN products p ON p.id = a.product_id WHERE a.id = ?
   `).get(id);
   if (!alert) return res.status(404).json({ error: 'Alert not found.' });
+  if (!alert.supplier_id) return res.status(409).json({ error: 'Assign a supplier to this product before reordering.' });
   const qty = Math.max(alert.reorder_point * 2, 12);
   const tac = db.prepare("SELECT id FROM warehouses WHERE code='TAC'").get();
-  const poNum = `PO-${Math.floor(2100 + Math.random() * 8000)}`;
+  const poNum = createReference('PO');
   const due = new Date(Date.now() + 10 * 86400000).toISOString().slice(0, 10);
   runInTransaction(db, () => {
-    db.prepare(`
+    const poInfo = db.prepare(`
       INSERT INTO purchase_orders (po_number, supplier_id, warehouse_id, status, due_date, items_summary, units_total, total_cost)
       VALUES (?, ?, ?, 'Ordered', ?, ?, ?, ?)
     `).run(poNum, alert.supplier_id, tac.id, due, `${alert.name} × ${qty}`, qty, Number((qty * alert.cost_price).toFixed(2)));
+    db.prepare('INSERT INTO purchase_order_items (purchase_order_id, product_id, qty, unit_cost) VALUES (?, ?, ?, ?)').run(Number(poInfo.lastInsertRowid), alert.product_id, qty, alert.cost_price);
     db.prepare("UPDATE stock_alerts SET status='resolved', note=?, updated_at=datetime('now') WHERE id=?").run(`Reordered on ${poNum} (${qty} units).`, id);
     db.prepare("INSERT INTO notifications (title, body, severity, link_route) VALUES (?, ?, 'good', '/purchases')").run(`Created ${poNum}`, `Ordered ${qty} × ${alert.name} for Tacoma DC.`);
   });
@@ -421,7 +469,7 @@ app.post('/api/alerts/:id/reorder', (req, res) => {
 app.post('/api/alerts/reorder-all', (req, res) => {
   const openAlerts = db.prepare(`
     SELECT a.id, a.product_id, p.name, p.supplier_id, p.cost_price, p.reorder_point
-    FROM stock_alerts a JOIN products p ON p.id = a.product_id WHERE a.status = 'open'
+    FROM stock_alerts a JOIN products p ON p.id = a.product_id WHERE a.status = 'open' AND p.supplier_id IS NOT NULL
   `).all();
   if (!openAlerts.length) return res.json({ ok: true, created: 0 });
   const tac = db.prepare("SELECT id FROM warehouses WHERE code='TAC'").get();
@@ -429,12 +477,13 @@ app.post('/api/alerts/reorder-all', (req, res) => {
   runInTransaction(db, () => {
     for (const a of openAlerts) {
       const qty = Math.max(a.reorder_point * 2, 12);
-      const poNum = `PO-${Math.floor(2100 + Math.random() * 8000)}`;
+      const poNum = createReference('PO');
       const due = new Date(Date.now() + 10 * 86400000).toISOString().slice(0, 10);
-      db.prepare(`
+      const poInfo = db.prepare(`
         INSERT INTO purchase_orders (po_number, supplier_id, warehouse_id, status, due_date, items_summary, units_total, total_cost)
         VALUES (?, ?, ?, 'Ordered', ?, ?, ?, ?)
       `).run(poNum, a.supplier_id, tac.id, due, `${a.name} × ${qty}`, qty, Number((qty * a.cost_price).toFixed(2)));
+      db.prepare('INSERT INTO purchase_order_items (purchase_order_id, product_id, qty, unit_cost) VALUES (?, ?, ?, ?)').run(Number(poInfo.lastInsertRowid), a.product_id, qty, a.cost_price);
       db.prepare("UPDATE stock_alerts SET status='resolved', note=?, updated_at=datetime('now') WHERE id=?").run(`Bulk reordered on ${poNum}.`, a.id);
       created.push(poNum);
     }
@@ -506,7 +555,7 @@ app.post('/api/products', (req, res) => {
         db.prepare('INSERT INTO stock_levels (product_id, warehouse_id, qty, bin_code) VALUES (?, ?, ?, ?)').run(pid, w.id, idx === 0 ? initialQty : 0, `A-0${(pid % 8) + 1}`);
       });
       if (initialQty > 0 && warehouses[0]) {
-        db.prepare("INSERT INTO stock_movements (movement_type, product_id, warehouse_id, qty_delta, reference, actor, note) VALUES ('count', ?, ?, ?, ?, 'Noor Castellanos', 'Initial stock')").run(pid, warehouses[0].id, initialQty, `NEW-${sku}`);
+        db.prepare("INSERT INTO stock_movements (movement_type, product_id, warehouse_id, qty_delta, reference, actor, note) VALUES ('count', ?, ?, ?, ?, ?, 'Initial stock')").run(pid, warehouses[0].id, initialQty, `NEW-${sku}`, getActorName());
       }
       recalcAlertsForProduct(pid);
       return pid;
@@ -585,13 +634,21 @@ app.get('/api/brands', (req, res) => {
   const sort = sanitizeStr(req.query.sort || 'sales', 20);
   let rows = db.prepare(`
     SELECT b.*,
-      COUNT(DISTINCT p.id) AS product_count,
-      COALESCE(SUM(sl.qty),0) AS on_hand,
-      COALESCE(SUM(p.sold_30d * p.retail_price),0) AS sales_30d,
-      COALESCE(AVG(CASE WHEN p.retail_price > 0 THEN ((p.retail_price - p.cost_price)/p.retail_price)*100 END),0) AS margin_pct
+      COUNT(p.id) AS product_count,
+      COALESCE(SUM(p.on_hand),0) AS on_hand,
+      COALESCE(SUM(p.sales_30d),0) AS sales_30d,
+      COALESCE(AVG(p.margin_pct),0) AS margin_pct
     FROM brands b
-    LEFT JOIN products p ON p.brand_id = b.id AND p.archived = 0
-    LEFT JOIN stock_levels sl ON sl.product_id = p.id
+    LEFT JOIN (
+      SELECT p.id, p.brand_id,
+        COALESCE(SUM(sl.qty),0) AS on_hand,
+        p.sold_30d * p.retail_price AS sales_30d,
+        CASE WHEN p.retail_price > 0 THEN ((p.retail_price - p.cost_price) / p.retail_price) * 100 ELSE 0 END AS margin_pct
+      FROM products p
+      LEFT JOIN stock_levels sl ON sl.product_id = p.id
+      WHERE p.archived = 0
+      GROUP BY p.id
+    ) p ON p.brand_id = b.id
     GROUP BY b.id
   `).all();
   if (q) rows = rows.filter((r) => r.name.toLowerCase().includes(q) || r.country.toLowerCase().includes(q));
@@ -651,6 +708,8 @@ app.post('/api/variants', (req, res) => {
 app.patch('/api/variants/:id', (req, res) => {
   const id = toPosInt(req.params.id);
   const qty = toPosInt(req.body.qty);
+  const existing = db.prepare('SELECT id FROM product_variants WHERE id=?').get(id);
+  if (!existing) return res.status(404).json({ error: 'Variant not found.' });
   db.prepare('UPDATE product_variants SET qty = ? WHERE id = ?').run(qty, id);
   res.json({ ok: true, id, qty });
 });
@@ -690,11 +749,17 @@ app.post('/api/movements/transfer', (req, res) => {
   if (!productId || !fromWhId || !toWhId || qty < 1 || fromWhId === toWhId) {
     return res.status(400).json({ error: 'Select product, distinct warehouses, and quantity ≥ 1.' });
   }
+  if (!db.prepare('SELECT id FROM products WHERE id=? AND archived=0').get(productId)) {
+    return res.status(400).json({ error: 'Select an active product.' });
+  }
+  if (!db.prepare('SELECT id FROM warehouses WHERE id=?').get(fromWhId) || !db.prepare('SELECT id FROM warehouses WHERE id=?').get(toWhId)) {
+    return res.status(400).json({ error: 'Select valid source and destination warehouses.' });
+  }
   const src = db.prepare('SELECT qty FROM stock_levels WHERE product_id=? AND warehouse_id=?').get(productId, fromWhId);
   if (!src || src.qty < qty) {
     return res.status(400).json({ error: `Insufficient stock at source warehouse (${src ? src.qty : 0} available).` });
   }
-  const ref = `TR-${Math.floor(1000 + Math.random() * 9000)}`;
+  const ref = createReference('TR');
   runInTransaction(db, () => {
     db.prepare("UPDATE stock_levels SET qty = qty - ?, updated_at=datetime('now') WHERE product_id=? AND warehouse_id=?").run(qty, productId, fromWhId);
     const dst = db.prepare('SELECT id FROM stock_levels WHERE product_id=? AND warehouse_id=?').get(productId, toWhId);
@@ -703,7 +768,7 @@ app.post('/api/movements/transfer', (req, res) => {
     } else {
       db.prepare("INSERT INTO stock_levels (product_id, warehouse_id, qty, bin_code) VALUES (?, ?, ?, 'A-01')").run(productId, toWhId, qty);
     }
-    db.prepare("INSERT INTO stock_movements (movement_type, product_id, warehouse_id, target_warehouse_id, qty_delta, reference, actor, note) VALUES ('transfer', ?, ?, ?, ?, ?, 'Noor Castellanos', 'Stock transfer')").run(productId, fromWhId, toWhId, qty, ref);
+    db.prepare("INSERT INTO stock_movements (movement_type, product_id, warehouse_id, target_warehouse_id, qty_delta, reference, actor, note) VALUES ('transfer', ?, ?, ?, ?, ?, ?, 'Stock transfer')").run(productId, fromWhId, toWhId, qty, ref, getActorName());
   });
   res.status(201).json({ ok: true, reference: ref });
 });
@@ -714,17 +779,23 @@ app.post('/api/movements/adjust', (req, res) => {
   const newQty = toPosInt(req.body.new_qty);
   const note = sanitizeStr(req.body.note || 'Cycle count adjustment', 150);
   if (!productId || !warehouseId) return res.status(400).json({ error: 'Product and warehouse are required.' });
+  if (!db.prepare('SELECT id FROM products WHERE id=? AND archived=0').get(productId)) {
+    return res.status(400).json({ error: 'Select an active product.' });
+  }
+  if (!db.prepare('SELECT id FROM warehouses WHERE id=?').get(warehouseId)) {
+    return res.status(400).json({ error: 'Select a valid warehouse.' });
+  }
   const cur = db.prepare('SELECT qty FROM stock_levels WHERE product_id=? AND warehouse_id=?').get(productId, warehouseId);
   const oldQty = cur ? cur.qty : 0;
   const delta = newQty - oldQty;
-  const ref = `CT-${Math.floor(1000 + Math.random() * 9000)}`;
+  const ref = createReference('CT');
   runInTransaction(db, () => {
     if (cur) {
       db.prepare("UPDATE stock_levels SET qty=?, updated_at=datetime('now') WHERE product_id=? AND warehouse_id=?").run(newQty, productId, warehouseId);
     } else {
       db.prepare("INSERT INTO stock_levels (product_id, warehouse_id, qty, bin_code) VALUES (?, ?, ?, 'A-01')").run(productId, warehouseId, newQty);
     }
-    db.prepare("INSERT INTO stock_movements (movement_type, product_id, warehouse_id, qty_delta, reference, actor, note) VALUES ('count', ?, ?, ?, ?, 'Noor Castellanos', ?)").run(productId, warehouseId, delta, ref, note);
+    db.prepare("INSERT INTO stock_movements (movement_type, product_id, warehouse_id, qty_delta, reference, actor, note) VALUES ('count', ?, ?, ?, ?, ?, ?)").run(productId, warehouseId, delta, ref, getActorName(), note);
     recalcAlertsForProduct(productId);
   });
   res.status(201).json({ ok: true, reference: ref, delta });
@@ -797,14 +868,14 @@ app.get('/api/sales', (req, res) => {
   `).all();
   if (channel !== 'all') rows = rows.filter((r) => r.channel === channel);
   if (period === 'today') {
-    const latestDay = rows[0] ? rows[0].created_at.slice(0, 10) : '';
-    rows = rows.filter((r) => r.created_at.slice(0, 10) === latestDay);
+    const today = new Date().toISOString().slice(0, 10);
+    rows = rows.filter((r) => r.created_at.slice(0, 10) === today);
   } else if (period === '7d') {
-    const cutoff = new Date(Date.now() - 10 * 86400000).toISOString().slice(0, 10);
+    const cutoff = new Date(Date.now() - 6 * 86400000).toISOString().slice(0, 10);
     rows = rows.filter((r) => r.created_at.slice(0, 10) >= cutoff);
   }
   if (q) rows = rows.filter((r) => r.sale_number.toLowerCase().includes(q) || r.customer_name.toLowerCase().includes(q));
-  const revenue = rows.reduce((s, r) => s + r.total, 0);
+  const revenue = rows.reduce((s, r) => s + r.subtotal * (1 - r.discount_pct / 100), 0);
   const cost = rows.reduce((s, r) => s + r.cost_total, 0);
   const count = rows.length;
   res.json({
@@ -825,11 +896,15 @@ app.post('/api/sales', (req, res) => {
   const paymentMethod = ['Card', 'Cash', 'Account'].includes(req.body.payment_method) ? req.body.payment_method : 'Card';
   const items = Array.isArray(req.body.items) ? req.body.items : [];
   if (!items.length) return res.status(400).json({ error: 'Ticket is empty.' });
+  if (!db.prepare('SELECT id FROM warehouses WHERE id=?').get(whId)) {
+    return res.status(400).json({ error: 'Invalid warehouse.' });
+  }
 
   const settings = db.prepare('SELECT tax_rate FROM workspace_settings WHERE id=1').get();
-  const taxRate = settings ? settings.tax_rate / 100 : 0.082;
+  const taxRate = settings ? settings.tax_rate / 100 : 0;
   const cust = customerId ? db.prepare('SELECT id, name FROM customers WHERE id=?').get(customerId) : null;
-  const saleNum = `SL-${Math.floor(4200 + Math.random() * 5000)}`;
+  if (customerId && !cust) return res.status(400).json({ error: 'Customer not found.' });
+  const saleNum = createReference('SL');
 
   try {
     const result = runInTransaction(db, () => {
@@ -837,11 +912,15 @@ app.post('/api/sales', (req, res) => {
       let costTotal = 0;
       let itemsCount = 0;
       const lineItems = [];
-      for (const it of items) {
-        const pid = toPosInt(it.product_id);
-        const qty = toPosInt(it.qty);
+      const requested = new Map();
+      for (const item of items) {
+        const pid = toPosInt(item.product_id);
+        const qty = toPosInt(item.qty);
         if (!pid || qty < 1) throw new Error('BAD_ITEM');
-        const p = db.prepare('SELECT id, name, cost_price, retail_price FROM products WHERE id=?').get(pid);
+        requested.set(pid, (requested.get(pid) || 0) + qty);
+      }
+      for (const [pid, qty] of requested) {
+        const p = db.prepare('SELECT id, name, cost_price, retail_price FROM products WHERE id=? AND archived=0').get(pid);
         if (!p) throw new Error('PROD_NOT_FOUND');
         const st = db.prepare('SELECT qty FROM stock_levels WHERE product_id=? AND warehouse_id=?').get(pid, whId);
         if (!st || st.qty < qty) throw new Error(`INSUFFICIENT:${p.name}`);
@@ -862,7 +941,7 @@ app.post('/api/sales', (req, res) => {
         db.prepare('INSERT INTO sale_items (sale_id, product_id, product_name, qty, unit_price, unit_cost) VALUES (?, ?, ?, ?, ?, ?)').run(saleId, li.pid, li.name, li.qty, li.price, li.cost);
         db.prepare("UPDATE stock_levels SET qty = qty - ?, updated_at=datetime('now') WHERE product_id=? AND warehouse_id=?").run(li.qty, li.pid, whId);
         db.prepare('UPDATE products SET sold_30d = sold_30d + ? WHERE id=?').run(li.qty, li.pid);
-        db.prepare("INSERT INTO stock_movements (movement_type, product_id, warehouse_id, qty_delta, reference, actor, note) VALUES ('sale', ?, ?, ?, ?, 'Noor Castellanos', 'POS checkout')").run(li.pid, whId, -li.qty, saleNum);
+        db.prepare("INSERT INTO stock_movements (movement_type, product_id, warehouse_id, qty_delta, reference, actor, note) VALUES ('sale', ?, ?, ?, ?, ?, 'POS checkout')").run(li.pid, whId, -li.qty, saleNum, getActorName());
         recalcAlertsForProduct(li.pid);
       }
       if (cust) {
@@ -930,9 +1009,13 @@ app.post('/api/quotes', (req, res) => {
   const customerName = sanitizeStr(req.body.customer_name, 100);
   const note = sanitizeStr(req.body.note, 200);
   const total = toNonNegNum(req.body.total);
-  const validUntil = sanitizeStr(req.body.valid_until, 20) || new Date(Date.now() + 14 * 86400000).toISOString().slice(0, 10);
+  const suppliedValidUntil = sanitizeStr(req.body.valid_until, 20);
+  if (suppliedValidUntil && !isValidIsoDate(suppliedValidUntil)) {
+    return res.status(400).json({ error: 'Quote validity date must be a real date in YYYY-MM-DD format.' });
+  }
+  const validUntil = suppliedValidUntil || new Date(Date.now() + 14 * 86400000).toISOString().slice(0, 10);
   if (!customerName || !note) return res.status(400).json({ error: 'Customer and note are required.' });
-  const qNum = `QT-${Math.floor(1100 + Math.random() * 8000)}`;
+  const qNum = createReference('QT');
   const info = db.prepare("INSERT INTO quotes (quote_number, customer_name, note, total, valid_until, status) VALUES (?, ?, ?, ?, ?, 'Sent')").run(qNum, customerName, note, total, validUntil);
   res.status(201).json({ ok: true, id: Number(info.lastInsertRowid), quote_number: qNum });
 });
@@ -941,6 +1024,7 @@ app.patch('/api/quotes/:id', (req, res) => {
   const id = toPosInt(req.params.id);
   const status = sanitizeStr(req.body.status, 20);
   if (!['Draft', 'Sent', 'Won', 'Lost'].includes(status)) return res.status(400).json({ error: 'Invalid status.' });
+  if (!db.prepare('SELECT id FROM quotes WHERE id=?').get(id)) return res.status(404).json({ error: 'Quote not found.' });
   db.prepare('UPDATE quotes SET status=? WHERE id=?').run(status, id);
   res.json({ ok: true });
 });
@@ -948,7 +1032,11 @@ app.patch('/api/quotes/:id', (req, res) => {
 app.post('/api/quotes/:id/convert', (req, res) => {
   const q = db.prepare('SELECT * FROM quotes WHERE id=?').get(toPosInt(req.params.id));
   if (!q) return res.status(404).json({ error: 'Quote not found.' });
-  const invNum = `INV-${Math.floor(3100 + Math.random() * 6000)}`;
+  if (q.status === 'Lost') return res.status(409).json({ error: 'A lost quote cannot be converted to an invoice.' });
+  if (db.prepare('SELECT id FROM invoices WHERE quote_id=?').get(q.id)) {
+    return res.status(409).json({ error: 'This quote has already been converted to an invoice.' });
+  }
+  const invNum = createReference('INV');
   const today = new Date().toISOString().slice(0, 10);
   const due = new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10);
   runInTransaction(db, () => {
@@ -977,6 +1065,7 @@ app.patch('/api/invoices/:id', (req, res) => {
   const id = toPosInt(req.params.id);
   const status = sanitizeStr(req.body.status, 20);
   if (!['Unpaid', 'Overdue', 'Paid'].includes(status)) return res.status(400).json({ error: 'Invalid status.' });
+  if (!db.prepare('SELECT id FROM invoices WHERE id=?').get(id)) return res.status(404).json({ error: 'Invoice not found.' });
   db.prepare('UPDATE invoices SET status=? WHERE id=?').run(status, id);
   res.json({ ok: true });
 });
@@ -998,11 +1087,16 @@ app.post('/api/returns', (req, res) => {
   const customerName = sanitizeStr(req.body.customer_name, 100);
   const productId = toPosInt(req.body.product_id);
   const warehouseId = toPosInt(req.body.warehouse_id, 1);
-  const qty = toPosInt(req.body.qty, 1);
+  const qty = toPosInt(req.body.qty, 0);
   const reason = sanitizeStr(req.body.reason, 180);
-  const p = db.prepare('SELECT name, retail_price FROM products WHERE id=?').get(productId);
-  if (!customerName || !p || !reason) return res.status(400).json({ error: 'Customer, product, and reason are required.' });
-  const rtNum = `RT-${Math.floor(310 + Math.random() * 600)}`;
+  const p = db.prepare('SELECT name, retail_price FROM products WHERE id=? AND archived=0').get(productId);
+  if (!customerName || !p || !reason || qty < 1) {
+    return res.status(400).json({ error: 'Customer, active product, reason, and a quantity of at least one are required.' });
+  }
+  if (!db.prepare('SELECT id FROM warehouses WHERE id=?').get(warehouseId)) {
+    return res.status(400).json({ error: 'Invalid warehouse.' });
+  }
+  const rtNum = createReference('RT');
   const info = db.prepare("INSERT INTO returns (return_number, customer_name, product_id, product_name, warehouse_id, qty, reason, retail_value, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Requested')").run(rtNum, customerName, productId, p.name, warehouseId, qty, reason, Number((p.retail_price * qty).toFixed(2)));
   res.status(201).json({ ok: true, id: Number(info.lastInsertRowid), return_number: rtNum });
 });
@@ -1013,14 +1107,27 @@ app.patch('/api/returns/:id', (req, res) => {
   if (!['Requested', 'Received', 'Restocked', 'Written off'].includes(status)) return res.status(400).json({ error: 'Invalid status.' });
   const ret = db.prepare('SELECT * FROM returns WHERE id=?').get(id);
   if (!ret) return res.status(404).json({ error: 'Return not found.' });
+  if (status === ret.status) return res.json({ ok: true, unchanged: true });
+  const allowedNext = {
+    Requested: ['Received', 'Restocked', 'Written off'],
+    Received: ['Restocked', 'Written off'],
+    Restocked: [],
+    'Written off': [],
+  };
+  if (!allowedNext[ret.status].includes(status)) {
+    return res.status(409).json({ error: 'A processed return cannot be moved backwards or processed again.' });
+  }
   runInTransaction(db, () => {
     db.prepare('UPDATE returns SET status=? WHERE id=?').run(status, id);
-    if (status === 'Restocked' && ret.status !== 'Restocked') {
-      db.prepare("UPDATE stock_levels SET qty = qty + ?, updated_at=datetime('now') WHERE product_id=? AND warehouse_id=?").run(ret.qty, ret.product_id, ret.warehouse_id);
-      db.prepare("INSERT INTO stock_movements (movement_type, product_id, warehouse_id, qty_delta, reference, actor, note) VALUES ('return', ?, ?, ?, ?, 'Noor Castellanos', 'Return restocked')").run(ret.product_id, ret.warehouse_id, ret.qty, ret.return_number);
+    if (status === 'Restocked') {
+      db.prepare(`
+        INSERT INTO stock_levels (product_id, warehouse_id, qty, bin_code)
+        VALUES (?, ?, ?, 'A-01')
+        ON CONFLICT(product_id, warehouse_id)
+        DO UPDATE SET qty=stock_levels.qty + excluded.qty, updated_at=datetime('now')
+      `).run(ret.product_id, ret.warehouse_id, ret.qty);
+      db.prepare("INSERT INTO stock_movements (movement_type, product_id, warehouse_id, qty_delta, reference, actor, note) VALUES ('return', ?, ?, ?, ?, ?, 'Return restocked')").run(ret.product_id, ret.warehouse_id, ret.qty, ret.return_number, getActorName());
       recalcAlertsForProduct(ret.product_id);
-    } else if (status === 'Written off' && ret.status !== 'Written off') {
-      db.prepare("INSERT INTO stock_movements (movement_type, product_id, warehouse_id, qty_delta, reference, actor, note) VALUES ('writeoff', ?, ?, ?, ?, 'Noor Castellanos', 'Return written off')").run(ret.product_id, ret.warehouse_id, -ret.qty, ret.return_number);
     }
   });
   res.json({ ok: true });
@@ -1031,7 +1138,8 @@ app.get('/api/purchases', (req, res) => {
   const q = sanitizeStr(req.query.q || '', 80).toLowerCase();
   const tab = sanitizeStr(req.query.tab || 'open', 20);
   const all = db.prepare(`
-    SELECT po.*, s.name AS supplier_name, s.initials, s.color AS supplier_color, w.code AS warehouse_code, w.name AS warehouse_name
+    SELECT po.*, s.name AS supplier_name, s.initials, s.color AS supplier_color, w.code AS warehouse_code, w.name AS warehouse_name,
+      (SELECT COUNT(*) FROM purchase_order_items poi WHERE poi.purchase_order_id = po.id) AS item_count
     FROM purchase_orders po
     JOIN suppliers s ON s.id = po.supplier_id
     JOIN warehouses w ON w.id = po.warehouse_id
@@ -1044,15 +1152,48 @@ app.get('/api/purchases', (req, res) => {
 
 app.post('/api/purchases', (req, res) => {
   const supplierId = toPosInt(req.body.supplier_id);
-  const warehouseId = toPosInt(req.body.warehouse_id, 1);
-  const itemsSummary = sanitizeStr(req.body.items_summary, 200);
-  const unitsTotal = toPosInt(req.body.units_total, 1);
-  const totalCost = toNonNegNum(req.body.total_cost);
-  const dueDate = sanitizeStr(req.body.due_date, 20) || new Date(Date.now() + 10 * 86400000).toISOString().slice(0, 10);
-  if (!supplierId || !itemsSummary) return res.status(400).json({ error: 'Supplier and items summary are required.' });
-  const poNum = `PO-${Math.floor(2100 + Math.random() * 7800)}`;
-  const info = db.prepare("INSERT INTO purchase_orders (po_number, supplier_id, warehouse_id, status, due_date, items_summary, units_total, total_cost) VALUES (?, ?, ?, 'Draft', ?, ?, ?, ?)").run(poNum, supplierId, warehouseId, dueDate, itemsSummary, unitsTotal, totalCost);
-  res.status(201).json({ ok: true, id: Number(info.lastInsertRowid), po_number: poNum });
+  const warehouseId = toPosInt(req.body.warehouse_id);
+  const requestedItems = Array.isArray(req.body.items) ? req.body.items : [req.body];
+  if (!supplierId || !db.prepare('SELECT id FROM suppliers WHERE id=?').get(supplierId)) {
+    return res.status(400).json({ error: 'Select a valid supplier.' });
+  }
+  if (!warehouseId || !db.prepare('SELECT id FROM warehouses WHERE id=?').get(warehouseId)) {
+    return res.status(400).json({ error: 'Select a valid destination warehouse.' });
+  }
+  if (!requestedItems.length) return res.status(400).json({ error: 'At least one product line is required.' });
+
+  const items = [];
+  for (const item of requestedItems) {
+    const productId = toPosInt(item.product_id);
+    const qty = toPosInt(item.qty);
+    const product = db.prepare('SELECT id, name, archived, cost_price FROM products WHERE id=?').get(productId);
+    if (!product || product.archived || qty < 1) {
+      return res.status(400).json({ error: 'Each purchase line needs an active product and a quantity of at least one.' });
+    }
+    const unitCost = item.unit_cost === undefined ? product.cost_price : toNonNegNum(item.unit_cost, -1);
+    if (!Number.isFinite(unitCost) || unitCost < 0) {
+      return res.status(400).json({ error: 'Each purchase line needs a valid non-negative unit cost.' });
+    }
+    items.push({ product_id: product.id, product_name: product.name, qty, unit_cost: unitCost });
+  }
+
+  const suppliedDueDate = sanitizeStr(req.body.due_date, 20);
+  if (suppliedDueDate && !isValidIsoDate(suppliedDueDate)) {
+    return res.status(400).json({ error: 'Purchase due date must be a real date in YYYY-MM-DD format.' });
+  }
+  const dueDate = suppliedDueDate || new Date(Date.now() + 10 * 86400000).toISOString().slice(0, 10);
+  const unitsTotal = items.reduce((sum, item) => sum + item.qty, 0);
+  const totalCost = Number(items.reduce((sum, item) => sum + item.qty * item.unit_cost, 0).toFixed(2));
+  const itemsSummary = items.map((item) => `${item.product_name} × ${item.qty}`).join(', ').slice(0, 200);
+  const poNum = 'PO-' + crypto.randomUUID().replace(/-/g, '').slice(0, 12).toUpperCase();
+  const info = runInTransaction(db, () => {
+    const inserted = db.prepare("INSERT INTO purchase_orders (po_number, supplier_id, warehouse_id, status, due_date, items_summary, units_total, total_cost) VALUES (?, ?, ?, 'Draft', ?, ?, ?, ?)").run(poNum, supplierId, warehouseId, dueDate, itemsSummary, unitsTotal, totalCost);
+    const id = Number(inserted.lastInsertRowid);
+    const addLine = db.prepare('INSERT INTO purchase_order_items (purchase_order_id, product_id, qty, unit_cost) VALUES (?, ?, ?, ?)');
+    for (const item of items) addLine.run(id, item.product_id, item.qty, item.unit_cost);
+    return id;
+  });
+  res.status(201).json({ ok: true, id: info, po_number: poNum });
 });
 
 app.patch('/api/purchases/:id', (req, res) => {
@@ -1061,14 +1202,25 @@ app.patch('/api/purchases/:id', (req, res) => {
   if (!['Draft', 'Ordered', 'Received'].includes(status)) return res.status(400).json({ error: 'Invalid status.' });
   const po = db.prepare('SELECT * FROM purchase_orders WHERE id=?').get(id);
   if (!po) return res.status(404).json({ error: 'PO not found.' });
+  if (status === po.status) return res.json({ ok: true, unchanged: true });
+  if (po.status === 'Received') return res.status(409).json({ error: 'A received purchase order cannot be reopened or received again.' });
+
+  const lines = db.prepare('SELECT product_id, qty, unit_cost FROM purchase_order_items WHERE purchase_order_id=?').all(id);
+  if (status === 'Received' && !lines.length) {
+    return res.status(409).json({ error: 'This order has no itemized products and cannot update inventory. Create a new itemized purchase order.' });
+  }
   runInTransaction(db, () => {
     db.prepare('UPDATE purchase_orders SET status=? WHERE id=?').run(status, id);
-    if (status === 'Received' && po.status !== 'Received') {
-      const p = db.prepare('SELECT id FROM products WHERE supplier_id=? LIMIT 1').get(po.supplier_id);
-      if (p) {
-        db.prepare("UPDATE stock_levels SET qty = qty + ?, updated_at=datetime('now') WHERE product_id=? AND warehouse_id=?").run(po.units_total, p.id, po.warehouse_id);
-        db.prepare("INSERT INTO stock_movements (movement_type, product_id, warehouse_id, qty_delta, reference, actor, note) VALUES ('received', ?, ?, ?, ?, 'Noor Castellanos', 'PO received')").run(p.id, po.warehouse_id, po.units_total, po.po_number);
-        recalcAlertsForProduct(p.id);
+    if (status === 'Received') {
+      for (const line of lines) {
+        db.prepare(`
+          INSERT INTO stock_levels (product_id, warehouse_id, qty, bin_code)
+          VALUES (?, ?, ?, 'A-01')
+          ON CONFLICT(product_id, warehouse_id)
+          DO UPDATE SET qty=stock_levels.qty + excluded.qty, updated_at=datetime('now')
+        `).run(line.product_id, po.warehouse_id, line.qty);
+        db.prepare("INSERT INTO stock_movements (movement_type, product_id, warehouse_id, qty_delta, reference, actor, note) VALUES ('received', ?, ?, ?, ?, ?, 'PO received')").run(line.product_id, po.warehouse_id, line.qty, po.po_number, getActorName());
+        recalcAlertsForProduct(line.product_id);
       }
     }
   });
@@ -1235,13 +1387,21 @@ app.get('/api/backup/export', (req, res) => {
     brands: db.prepare('SELECT * FROM brands').all(),
     suppliers: db.prepare('SELECT * FROM suppliers').all(),
     products: db.prepare('SELECT * FROM products').all(),
+    product_variants: db.prepare('SELECT * FROM product_variants').all(),
     stock_levels: db.prepare('SELECT * FROM stock_levels').all(),
+    stock_alerts: db.prepare('SELECT * FROM stock_alerts').all(),
+    stock_movements: db.prepare('SELECT * FROM stock_movements').all(),
     customers: db.prepare('SELECT * FROM customers').all(),
     sales: db.prepare('SELECT * FROM sales').all(),
+    sale_items: db.prepare('SELECT * FROM sale_items').all(),
     quotes: db.prepare('SELECT * FROM quotes').all(),
     invoices: db.prepare('SELECT * FROM invoices').all(),
     returns: db.prepare('SELECT * FROM returns').all(),
     purchase_orders: db.prepare('SELECT * FROM purchase_orders').all(),
+    purchase_order_items: db.prepare('SELECT * FROM purchase_order_items').all(),
+    pnl_monthly: db.prepare('SELECT * FROM pnl_monthly').all(),
+    notifications: db.prepare('SELECT * FROM notifications').all(),
+    bookmarks: db.prepare('SELECT * FROM bookmarks').all(),
   };
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   res.setHeader('Content-Disposition', 'attachment; filename="horalo-backup.json"');
@@ -1293,6 +1453,9 @@ app.get('*', (req, res, next) => {
 app.use((err, req, res, _next) => {
   if (err && err.type === 'entity.too.large') {
     return res.status(413).json({ error: 'Request payload is too large.' });
+  }
+  if (err && err.type === 'entity.parse.failed') {
+    return res.status(400).json({ error: 'Invalid JSON request body.' });
   }
   console.error('[server error]', err && err.message ? err.message : err);
   res.status(500).json({ error: 'An unexpected server error occurred.' });

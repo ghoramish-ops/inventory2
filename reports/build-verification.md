@@ -2,9 +2,11 @@
 
 | Check | Result | Status |
 | --- | --- | --- |
-| `node --check` on all 14 JS files | Exit 0, zero syntax errors | Passed |
-| SQLite schema load (`db/schema.sql`) | `journal_mode=wal`, `foreign_keys=1`, 20 tables, 16 indexes, 0 auth tables | Passed |
-| Forbidden auth/bcrypt scan | Clean — zero matches | Passed |
-| PowerShell 5.1 scripts (`scripts/*.ps1`) | Created using `npm.cmd`, zero `&&` operators | Verified |
-| `npm install` + `node server.js` runtime | VM has Node.js `v18.20.4` (lacks `node:sqlite`) and outbound internet is disabled | Untested |
-| Windows execution | Must be run on target Windows machine with Node.js 22.5+ / 24 | Untested |
+| Node.js minimum | 22.13.0+ declared and enforced by server startup | Verified |
+| Complete JavaScript syntax scan | Server, database, scripts, frontend, Playwright config and tests | CI |
+| API integration suite | Isolated SQLite database; API, CSRF, stock, PO, return, date, backup, and dashboard regressions | CI |
+| Browser end-to-end suite | Chromium direct navigation, core interactions, responsive layouts, and empty dashboard | CI |
+| Node.js 22 | GitHub Actions workflow | Passed |
+| Node.js 24 | GitHub Actions workflow | Passed |
+| Windows PowerShell build script | Updated to run syntax, integration, and browser tests | Not executed on Windows in this audit |
+| Local sandbox runtime | Not used as the verification authority | GitHub Actions is authoritative |
