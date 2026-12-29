@@ -38,6 +38,11 @@ const RATE_LIMIT_MAX = Number(process.env.RATE_LIMIT_MAX) || 300;
 const db = getDb();
 seedDatabase(db, { force: false });
 
+function getActorName() {
+  const settings = db.prepare('SELECT profile_name FROM workspace_settings WHERE id=1').get();
+  return sanitizeStr(settings && settings.profile_name, 100) || 'System';
+}
+
 app.disable('x-powered-by');
 app.use(express.json({ limit: BODY_LIMIT }));
 app.use(express.urlencoded({ extended: false, limit: BODY_LIMIT }));
@@ -550,7 +555,7 @@ app.post('/api/products', (req, res) => {
         db.prepare('INSERT INTO stock_levels (product_id, warehouse_id, qty, bin_code) VALUES (?, ?, ?, ?)').run(pid, w.id, idx === 0 ? initialQty : 0, `A-0${(pid % 8) + 1}`);
       });
       if (initialQty > 0 && warehouses[0]) {
-        db.prepare("INSERT INTO stock_movements (movement_type, product_id, warehouse_id, qty_delta, reference, actor, note) VALUES ('count', ?, ?, ?, ?, 'Noor Castellanos', 'Initial stock')").run(pid, warehouses[0].id, initialQty, `NEW-${sku}`);
+        db.prepare("INSERT INTO stock_movements (movement_type, product_id, warehouse_id, qty_delta, reference, actor, note) VALUES ('count', ?, ?, ?, ?, ?, 'Initial stock')").run(pid, warehouses[0].id, initialQty, `NEW-${sku}`, getActorName());
       }
       recalcAlertsForProduct(pid);
       return pid;
@@ -763,7 +768,7 @@ app.post('/api/movements/transfer', (req, res) => {
     } else {
       db.prepare("INSERT INTO stock_levels (product_id, warehouse_id, qty, bin_code) VALUES (?, ?, ?, 'A-01')").run(productId, toWhId, qty);
     }
-    db.prepare("INSERT INTO stock_movements (movement_type, product_id, warehouse_id, target_warehouse_id, qty_delta, reference, actor, note) VALUES ('transfer', ?, ?, ?, ?, ?, 'Noor Castellanos', 'Stock transfer')").run(productId, fromWhId, toWhId, qty, ref);
+    db.prepare("INSERT INTO stock_movements (movement_type, product_id, warehouse_id, target_warehouse_id, qty_delta, reference, actor, note) VALUES ('transfer', ?, ?, ?, ?, ?, ?, 'Stock transfer')").run(productId, fromWhId, toWhId, qty, ref, getActorName());
   });
   res.status(201).json({ ok: true, reference: ref });
 });
@@ -790,7 +795,7 @@ app.post('/api/movements/adjust', (req, res) => {
     } else {
       db.prepare("INSERT INTO stock_levels (product_id, warehouse_id, qty, bin_code) VALUES (?, ?, ?, 'A-01')").run(productId, warehouseId, newQty);
     }
-    db.prepare("INSERT INTO stock_movements (movement_type, product_id, warehouse_id, qty_delta, reference, actor, note) VALUES ('count', ?, ?, ?, ?, 'Noor Castellanos', ?)").run(productId, warehouseId, delta, ref, note);
+    db.prepare("INSERT INTO stock_movements (movement_type, product_id, warehouse_id, qty_delta, reference, actor, note) VALUES ('count', ?, ?, ?, ?, ?, ?)").run(productId, warehouseId, delta, ref, getActorName(), note);
     recalcAlertsForProduct(productId);
   });
   res.status(201).json({ ok: true, reference: ref, delta });
@@ -936,7 +941,7 @@ app.post('/api/sales', (req, res) => {
         db.prepare('INSERT INTO sale_items (sale_id, product_id, product_name, qty, unit_price, unit_cost) VALUES (?, ?, ?, ?, ?, ?)').run(saleId, li.pid, li.name, li.qty, li.price, li.cost);
         db.prepare("UPDATE stock_levels SET qty = qty - ?, updated_at=datetime('now') WHERE product_id=? AND warehouse_id=?").run(li.qty, li.pid, whId);
         db.prepare('UPDATE products SET sold_30d = sold_30d + ? WHERE id=?').run(li.qty, li.pid);
-        db.prepare("INSERT INTO stock_movements (movement_type, product_id, warehouse_id, qty_delta, reference, actor, note) VALUES ('sale', ?, ?, ?, ?, 'Noor Castellanos', 'POS checkout')").run(li.pid, whId, -li.qty, saleNum);
+        db.prepare("INSERT INTO stock_movements (movement_type, product_id, warehouse_id, qty_delta, reference, actor, note) VALUES ('sale', ?, ?, ?, ?, ?, 'POS checkout')").run(li.pid, whId, -li.qty, saleNum, getActorName());
         recalcAlertsForProduct(li.pid);
       }
       if (cust) {
@@ -1121,7 +1126,7 @@ app.patch('/api/returns/:id', (req, res) => {
         ON CONFLICT(product_id, warehouse_id)
         DO UPDATE SET qty=stock_levels.qty + excluded.qty, updated_at=datetime('now')
       `).run(ret.product_id, ret.warehouse_id, ret.qty);
-      db.prepare("INSERT INTO stock_movements (movement_type, product_id, warehouse_id, qty_delta, reference, actor, note) VALUES ('return', ?, ?, ?, ?, 'Noor Castellanos', 'Return restocked')").run(ret.product_id, ret.warehouse_id, ret.qty, ret.return_number);
+      db.prepare("INSERT INTO stock_movements (movement_type, product_id, warehouse_id, qty_delta, reference, actor, note) VALUES ('return', ?, ?, ?, ?, ?, 'Return restocked')").run(ret.product_id, ret.warehouse_id, ret.qty, ret.return_number, getActorName());
       recalcAlertsForProduct(ret.product_id);
     }
   });
@@ -1214,7 +1219,7 @@ app.patch('/api/purchases/:id', (req, res) => {
           ON CONFLICT(product_id, warehouse_id)
           DO UPDATE SET qty=stock_levels.qty + excluded.qty, updated_at=datetime('now')
         `).run(line.product_id, po.warehouse_id, line.qty);
-        db.prepare("INSERT INTO stock_movements (movement_type, product_id, warehouse_id, qty_delta, reference, actor, note) VALUES ('received', ?, ?, ?, ?, 'Noor Castellanos', 'PO received')").run(line.product_id, po.warehouse_id, line.qty, po.po_number);
+        db.prepare("INSERT INTO stock_movements (movement_type, product_id, warehouse_id, qty_delta, reference, actor, note) VALUES ('received', ?, ?, ?, ?, ?, 'PO received')").run(line.product_id, po.warehouse_id, line.qty, po.po_number, getActorName());
         recalcAlertsForProduct(line.product_id);
       }
     }
