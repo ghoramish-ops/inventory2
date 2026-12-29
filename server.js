@@ -1351,13 +1351,21 @@ app.get('/api/backup/export', (req, res) => {
     brands: db.prepare('SELECT * FROM brands').all(),
     suppliers: db.prepare('SELECT * FROM suppliers').all(),
     products: db.prepare('SELECT * FROM products').all(),
+    product_variants: db.prepare('SELECT * FROM product_variants').all(),
     stock_levels: db.prepare('SELECT * FROM stock_levels').all(),
+    stock_alerts: db.prepare('SELECT * FROM stock_alerts').all(),
+    stock_movements: db.prepare('SELECT * FROM stock_movements').all(),
     customers: db.prepare('SELECT * FROM customers').all(),
     sales: db.prepare('SELECT * FROM sales').all(),
+    sale_items: db.prepare('SELECT * FROM sale_items').all(),
     quotes: db.prepare('SELECT * FROM quotes').all(),
     invoices: db.prepare('SELECT * FROM invoices').all(),
     returns: db.prepare('SELECT * FROM returns').all(),
     purchase_orders: db.prepare('SELECT * FROM purchase_orders').all(),
+    purchase_order_items: db.prepare('SELECT * FROM purchase_order_items').all(),
+    pnl_monthly: db.prepare('SELECT * FROM pnl_monthly').all(),
+    notifications: db.prepare('SELECT * FROM notifications').all(),
+    bookmarks: db.prepare('SELECT * FROM bookmarks').all(),
   };
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   res.setHeader('Content-Disposition', 'attachment; filename="horalo-backup.json"');
