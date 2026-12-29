@@ -64,6 +64,8 @@ before(async () => {
   assert.equal(health.ok, true);
   const tokenResponse = await fetch(`${baseUrl}/api/csrf-token`);
   const tokenData = await tokenResponse.json();
+  const csrfSetCookie = tokenResponse.headers.get('set-cookie') || '';
+  cookie = csrfSetCookie.split(';')[0];
   csrfToken = tokenData.csrfToken;
   assert.equal(typeof csrfToken, 'string');
   assert.ok(csrfToken.length >= 32);
