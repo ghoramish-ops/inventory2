@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const { spawn, spawnSync } = require('node:child_process');
 const { DatabaseSync } = require('node:sqlite');
 const packageJson = require('../package.json');
+const { seedDatabase } = require('../db/seed');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -325,6 +326,19 @@ test('rejects impossible business dates instead of persisting malformed values',
   });
   assert.equal(badQuote.status, 400);
   assert.match((await badQuote.json()).error, /real date/);
+});
+
+
+test('seed routine does not duplicate a database after its last product is removed', () => {
+  const seedPath = path.join(tempDir, 'seed-guard.sqlite');
+  const seedDb = new DatabaseSync(seedPath);
+  seedDb.exec(fs.readFileSync(path.join(__dirname, '..', 'db', 'schema.sql'), 'utf8'));
+  seedDb.prepare('INSERT INTO warehouses (code, name, city, manager_name, capacity_units) VALUES (?, ?, ?, ?, ?)').run('TEST', 'Test Warehouse', 'Test City', 'Test Manager', 100);
+
+  const result = seedDatabase(seedDb, { force: false });
+  assert.deepEqual(result, { seeded: false, reason: 'already_populated' });
+  assert.equal(seedDb.prepare('SELECT COUNT(*) AS count FROM warehouses').get().count, 1);
+  seedDb.close();
 });
 
 test('empty database returns real zero metrics and empty collections', async () => {
