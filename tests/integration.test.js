@@ -180,6 +180,64 @@ test('CSV export is available and has a safe attachment type', async () => {
 });
 
 
+
+test('POS aggregates duplicate product lines before checking stock', async () => {
+  const levels = await (await fetch(`${baseUrl}/api/levels`)).json();
+  const product = levels.rows.find((row) => row.tac > 0);
+  const warehouses = await (await fetch(`${baseUrl}/api/warehouses`)).json();
+  const warehouse = warehouses.rows.find((row) => row.code === 'TAC');
+  assert.ok(product && warehouse, 'seed data should include a stocked product in TAC');
+  const stockBefore = product.tac;
+
+  const response = await api('/api/sales', {
+    method: 'POST',
+    body: {
+      warehouse_id: warehouse.id,
+      items: [
+        { product_id: product.id, qty: stockBefore },
+        { product_id: product.id, qty: stockBefore },
+      ],
+    },
+  });
+  assert.equal(response.status, 400);
+  assert.match((await response.json()).error, /Not enough stock/);
+  const after = await (await fetch(`${baseUrl}/api/levels`)).json();
+  assert.equal(after.rows.find((row) => row.id === product.id).tac, stockBefore);
+});
+
+test('return quantities and status transitions cannot duplicate inventory', async () => {
+  const levels = await (await fetch(`${baseUrl}/api/levels`)).json();
+  const product = levels.rows.find((row) => row.tac > 0);
+  const warehouses = await (await fetch(`${baseUrl}/api/warehouses`)).json();
+  const warehouse = warehouses.rows.find((row) => row.code === 'TAC');
+  assert.ok(product && warehouse);
+
+  const invalid = await api('/api/returns', {
+    method: 'POST',
+    body: { customer_name: 'Test Customer', product_id: product.id, warehouse_id: warehouse.id, qty: 0, reason: 'Invalid quantity' },
+  });
+  assert.equal(invalid.status, 400);
+
+  const created = await api('/api/returns', {
+    method: 'POST',
+    body: { customer_name: 'Test Customer', product_id: product.id, warehouse_id: warehouse.id, qty: 1, reason: 'Integration test return' },
+  });
+  assert.equal(created.status, 201);
+  const returnId = (await created.json()).id;
+  const before = (await (await fetch(`${baseUrl}/api/levels`)).json()).rows.find((row) => row.id === product.id).tac;
+
+  assert.equal((await api(`/api/returns/${returnId}`, { method: 'PATCH', body: { status: 'Received' } })).status, 200);
+  assert.equal((await api(`/api/returns/${returnId}`, { method: 'PATCH', body: { status: 'Restocked' } })).status, 200);
+  const repeated = await api(`/api/returns/${returnId}`, { method: 'PATCH', body: { status: 'Restocked' } });
+  assert.equal(repeated.status, 200);
+  assert.equal((await repeated.json()).unchanged, true);
+  const backwards = await api(`/api/returns/${returnId}`, { method: 'PATCH', body: { status: 'Requested' } });
+  assert.equal(backwards.status, 409);
+
+  const after = (await (await fetch(`${baseUrl}/api/levels`)).json()).rows.find((row) => row.id === product.id).tac;
+  assert.equal(after, before + 1);
+});
+
 test('empty database returns real zero metrics and empty collections', async () => {
   const emptyDb = new DatabaseSync(dbPath);
   emptyDb.exec(`
