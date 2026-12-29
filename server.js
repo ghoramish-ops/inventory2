@@ -251,13 +251,14 @@ app.get('/api/dashboard', (req, res) => {
 
   const sales7d = db.prepare(`
     SELECT substr(created_at,1,10) AS day, ROUND(SUM(total),2) AS revenue, COUNT(*) AS orders
-    FROM sales ${whId ? 'WHERE warehouse_id = ?' : ''}
-    GROUP BY day ORDER BY day DESC LIMIT 7
+    FROM sales WHERE substr(created_at,1,10) >= date('now','-6 days')
+    ${whId ? 'AND warehouse_id = ?' : ''}
+    GROUP BY day ORDER BY day DESC
   `).all(...(whId ? [whId] : [])).reverse();
 
   const bestSellers = db.prepare(`
     SELECT p.id, p.sku, p.name, p.sold_30d, p.color, p.retail_price
-    FROM products p WHERE p.archived = 0
+    FROM products p WHERE p.archived = 0 AND p.sold_30d > 0
     ORDER BY p.sold_30d DESC LIMIT 6
   `).all();
 
