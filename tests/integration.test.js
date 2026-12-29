@@ -373,6 +373,45 @@ test('brand sales and stock totals are not multiplied by warehouse joins', async
   }
 });
 
+
+test('sales period filters use the actual current day and seven-day window', async () => {
+  const all = await (await fetch(`${baseUrl}/api/sales?period=all`)).json();
+  const today = await (await fetch(`${baseUrl}/api/sales?period=today`)).json();
+  const sevenDays = await (await fetch(`${baseUrl}/api/sales?period=7d`)).json();
+  const todayKey = new Date().toISOString().slice(0, 10);
+  const cutoff = new Date(Date.now() - 6 * 86400000).toISOString().slice(0, 10);
+  assert.deepEqual(today.rows.map((row) => row.id), all.rows.filter((row) => row.created_at.slice(0, 10) === todayKey).map((row) => row.id));
+  assert.deepEqual(sevenDays.rows.map((row) => row.id), all.rows.filter((row) => row.created_at.slice(0, 10) >= cutoff).map((row) => row.id));
+});
+
+test('missing resource updates and invalid stock adjustments return client errors', async () => {
+  const warehouses = await (await fetch(`${baseUrl}/api/warehouses`)).json();
+  const warehouse = warehouses.rows[0];
+  const adjustment = await api('/api/movements/adjust', {
+    method: 'POST',
+    body: { product_id: 999999, warehouse_id: warehouse.id, new_qty: 3 },
+  });
+  assert.equal(adjustment.status, 400);
+  assert.equal((await api('/api/variants/999999', { method: 'PATCH', body: { qty: 2 } })).status, 404);
+  assert.equal((await api('/api/quotes/999999', { method: 'PATCH', body: { status: 'Sent' } })).status, 404);
+  assert.equal((await api('/api/invoices/999999', { method: 'PATCH', body: { status: 'Paid' } })).status, 404);
+});
+
+test('a quote can be converted into an invoice only once', async () => {
+  const created = await api('/api/quotes', {
+    method: 'POST',
+    body: { customer_name: 'Conversion Test', note: 'One invoice only', total: 125 },
+  });
+  assert.equal(created.status, 201);
+  const quote = await created.json();
+  const first = await api(`/api/quotes/${quote.id}/convert`, { method: 'POST', body: {} });
+  assert.equal(first.status, 201);
+  const second = await api(`/api/quotes/${quote.id}/convert`, { method: 'POST', body: {} });
+  assert.equal(second.status, 409);
+  const invoices = await (await fetch(`${baseUrl}/api/invoices`)).json();
+  assert.equal(invoices.rows.filter((invoice) => invoice.quote_id === quote.id).length, 1);
+});
+
 test('empty database returns real zero metrics and empty collections', async () => {
   const emptyDb = new DatabaseSync(dbPath);
   emptyDb.exec(`
