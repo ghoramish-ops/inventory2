@@ -437,6 +437,17 @@ test('dashboard margin is calculated from current-month sales, not seeded P&L da
   assert.equal(dashboard.marginPct, expected);
 });
 
+
+test('malformed JSON receives a 400 client error', async () => {
+  const response = await fetch(`${baseUrl}/api/bookmarks`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: '{invalid',
+  });
+  assert.equal(response.status, 400);
+  assert.deepEqual(await response.json(), { error: 'Invalid JSON request body.' });
+});
+
 test('empty database returns real zero metrics and empty collections', async () => {
   const emptyDb = new DatabaseSync(dbPath);
   emptyDb.exec(`
