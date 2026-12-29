@@ -2,7 +2,7 @@
 // Run on Node 22.5+ after installing @playwright/test: npx playwright test
 const { test, expect } = require('@playwright/test');
 
-const BASE_URL = process.env.BASE_URL || 'http://127.0.0.1:3000';
+const BASE_URL = process.env.BASE_URL || 'http://127.0.0.1:3100';
 
 const ALL_ROUTES = [
   '/dashboard', '/levels', '/alerts',
@@ -26,6 +26,7 @@ test.describe('No-Login & Direct Dashboard Access', () => {
   test('fresh context opens dashboard with zero login/auth controls', async ({ page }) => {
     await page.goto(BASE_URL, { waitUntil: 'networkidle' });
     await expect(page.locator('h1')).toHaveText('Dashboard');
+    await expect(page.locator('body')).not.toContainText('0.3% vs Dec 4');
     expect(await page.locator('input[type="password"]').count()).toBe(0);
     const bodyText = (await page.locator('body').innerText()).toLowerCase();
     expect(bodyText).not.toMatch(/\bsign in\b|\blog in\b|\bcreate account\b|\bregister\b/);
@@ -65,7 +66,7 @@ test.describe('Navigation, Theme & Keyboard Accessibility', () => {
 
 test.describe('CRUD, Search, Filter & Persistence', () => {
   test('create product, verify persistence across reload, and archive', async ({ page }) => {
-    const sku = `TST-${Date.now().toString().slice(-4)}`;
+    const sku = `TST-${Date.now().toString(36).toUpperCase()}`;
     await page.goto(`${BASE_URL}/products`, { waitUntil: 'networkidle' });
     await page.click('#pr-new');
     await page.fill('input[name="sku"]', sku);
