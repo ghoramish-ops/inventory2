@@ -2,7 +2,9 @@
 
 const { after, before, test } = require('node:test');
 const assert = require('node:assert/strict');
-const { spawn } = require('node:child_process');
+const { spawn, spawnSync } = require('node:child_process');
+const { DatabaseSync } = require('node:sqlite');
+const packageJson = require('../package.json');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -82,6 +84,29 @@ after(async () => {
   fs.rmSync(tempDir, { recursive: true, force: true });
 });
 
+test('declares and enforces the supported Node.js runtime', () => {
+  assert.equal(packageJson.engines.node, '>=22.13.0');
+});
+
+test('health endpoints are public and tolerate malformed cookies', async () => {
+  const response = await fetch(`${baseUrl}/health`, { headers: { Cookie: 'bad=%E0%A4%A' } });
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).ok, true);
+  const apiHealth = await fetch(`${baseUrl}/api/health`);
+  assert.equal(apiHealth.status, 200);
+});
+
+test('refuses a non-loopback bind unless public access is explicitly enabled', () => {
+  const result = spawnSync(process.execPath, ['server.js'], {
+    cwd: path.resolve(__dirname, '..'),
+    env: { ...process.env, HOST: '0.0.0.0', ALLOW_PUBLIC: 'false', DB_PATH: path.join(tempDir, 'blocked.sqlite') },
+    encoding: 'utf8',
+    timeout: 5000,
+  });
+  assert.notEqual(result.status, 0);
+  assert.match(`${result.stdout || ''}${result.stderr || ''}`, /Refusing to bind to non-loopback host/);
+});
+
 test('serves dashboard directly with no login and security headers', async () => {
   const response = await fetch(`${baseUrl}/dashboard`);
   assert.equal(response.status, 200);
@@ -152,4 +177,41 @@ test('CSV export is available and has a safe attachment type', async () => {
   assert.match(response.headers.get('content-type') || '', /text\/csv/);
   assert.match(response.headers.get('content-disposition') || '', /attachment/);
   assert.match(await response.text(), /SKU,Product,Category,Brand/);
+});
+
+
+test('empty database returns real zero metrics and empty collections', async () => {
+  const emptyDb = new DatabaseSync(dbPath);
+  emptyDb.exec(`
+    DELETE FROM sale_items;
+    DELETE FROM sales;
+    DELETE FROM stock_movements;
+    DELETE FROM stock_alerts;
+    DELETE FROM stock_levels;
+    DELETE FROM product_variants;
+    DELETE FROM returns;
+    DELETE FROM purchase_orders;
+    DELETE FROM invoices;
+    DELETE FROM quotes;
+    DELETE FROM products;
+    DELETE FROM pnl_monthly;
+  `);
+  emptyDb.close();
+
+  const response = await fetch(`${baseUrl}/api/dashboard`);
+  assert.equal(response.status, 200);
+  const dashboard = await response.json();
+  assert.equal(dashboard.totalUnits, 0);
+  assert.equal(dashboard.valueAtCost, 0);
+  assert.equal(dashboard.retailValue, 0);
+  assert.equal(dashboard.salesToday, 0);
+  assert.equal(dashboard.salesTodayOrders, 0);
+  assert.equal(dashboard.marginPct, 0);
+  assert.deepEqual(dashboard.sales7d, []);
+  assert.deepEqual(dashboard.inOutTrend, []);
+  assert.deepEqual(dashboard.bestSellers, []);
+  assert.deepEqual(dashboard.nextToRestock, []);
+  assert.deepEqual(dashboard.latestMovements, []);
+  assert.equal(Object.hasOwn(dashboard, 'sparkline'), false);
+  assert.ok(dashboard.warehouses.every((warehouse) => warehouse.units === 0 && warehouse.sharePct === 0));
 });
