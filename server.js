@@ -85,7 +85,7 @@ app.use((req, res, next) => {
     token = crypto.randomBytes(24).toString('hex');
     res.setHeader(
       'Set-Cookie',
-      `${CSRF_COOKIE}=${token}; Path=/; SameSite=Lax; Max-Age=86400`
+      `${CSRF_COOKIE}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=86400`
     );
   }
   req.csrfToken = token;
