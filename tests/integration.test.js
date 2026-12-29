@@ -341,6 +341,24 @@ test('seed routine does not duplicate a database after its last product is remov
   seedDb.close();
 });
 
+
+test('backup export includes every persisted business table', async () => {
+  const response = await fetch(`${baseUrl}/api/backup/export`);
+  assert.equal(response.status, 200);
+  const backup = await response.json();
+  const tables = [
+    'settings', 'warehouses', 'categories', 'brands', 'suppliers', 'products',
+    'product_variants', 'stock_levels', 'stock_alerts', 'stock_movements',
+    'customers', 'sales', 'sale_items', 'quotes', 'invoices', 'returns',
+    'purchase_orders', 'purchase_order_items', 'pnl_monthly', 'notifications', 'bookmarks',
+  ];
+  for (const table of tables) {
+    const key = table === 'settings' ? 'settings' : table;
+    assert.ok(Object.hasOwn(backup, key), `backup should include ${key}`);
+    if (key !== 'settings') assert.ok(Array.isArray(backup[key]), `${key} should be an array`);
+  }
+});
+
 test('empty database returns real zero metrics and empty collections', async () => {
   const emptyDb = new DatabaseSync(dbPath);
   emptyDb.exec(`
